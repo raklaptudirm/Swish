@@ -13,6 +13,9 @@ enum CommandWordShape {
     case text(String)
     /// `where { … }`: a closure, whose type isn't known until the parameter it binds is.
     case closure
+    /// A word whose text is known only when it runs (`"a\(x)"`, `$x`, a pattern): a positional
+    /// argument of whatever type its parameter has.
+    case value
 }
 
 /// What a command line gave each parameter of the overload it chose.
@@ -163,7 +166,7 @@ extension CommandRunner {
             if let text {
                 if type == .string || type == .any { penalty += 1 }
                 _ = try converted(text, to: type, for: what, of: name)
-            } else if !type.acceptsFunction {
+            } else if isClosure(word), !type.acceptsFunction {
                 throw RuntimeError("\(name): \(what) must be \(type), not Function")
             }
             return Piece(word: word, text: text)
@@ -184,6 +187,9 @@ extension CommandRunner {
         }
         func textOf(_ index: Int) -> String? {
             if case .text(let text) = words[index] { text } else { nil }
+        }
+        func isClosure(_ index: Int) -> Bool {
+            if case .closure = words[index] { true } else { false }
         }
 
         var positionals: [Int] = []
@@ -298,7 +304,7 @@ extension CommandRunner {
                 ])
             }
         }
-        if remaining.count == 1, textOf(remaining.first!) == nil,
+        if remaining.count == 1, isClosure(remaining.first!),
             let parameter = parameters.first(where: {
                 $0.label != nil && bound[$0.name] == nil && $0.type.acceptsFunction
             })

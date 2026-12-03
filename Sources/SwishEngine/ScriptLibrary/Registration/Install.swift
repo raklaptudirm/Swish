@@ -42,6 +42,7 @@ extension Shell {
 
         preludeTypes = PreludeTypes(interpreter)
         runner.preludeTypes = preludeTypes
+        interpreter.register(pipelineMacro)
     }
 
     /// The Swift bodies of the declarations, by name.
@@ -106,6 +107,26 @@ extension Shell {
             }
         }
 
+        // What `#pipeline` writes a stage's result and its words with.
+        add("readsProgram") { [unowned self] arguments in
+            Value(preludeTypes.readsProgram(arguments["stream"] ?? .nothing))
+        }
+        add("items") { [unowned self] arguments in
+            let sequence = arguments["sequence"] ?? .nothing
+            if sequence.isInstance(of: .named(preludeTypes.stream)) { return sequence }
+            guard let read = preludeTypes.reader(of: sequence) else {
+                throw RuntimeError("\(sequence.typeName) isn't a sequence")
+            }
+            return preludeTypes.stream(read)
+        }
+        add("word") { [unowned self] arguments in
+            let text = arguments["text"]?.description ?? ""
+            let type = interpreter.typeExpression(of: arguments["type"] ?? .nothing)
+            guard case .metatype(let metatype) = type else {
+                throw RuntimeError("a word can't be made a \(type)")
+            }
+            return try runner.converted(text, to: metatype.instance, for: "word", of: text)
+        }
         add("from") { [unowned self] arguments in
             guard let text = arguments["text"]?.casting(to: [String].self) else { return .nothing }
             switch try InputFormat(arguments["format"] ?? .nothing) {
@@ -183,7 +204,10 @@ extension Shell {
             runner.statusValue(runner.status(of: arguments["value"] ?? .nothing))
         }
         add("exitShell") { [unowned self] arguments in
-            _ = try runner.runCommands([arguments["command"] ?? .nothing], from: nil, display: true)
+            _ = try runner.runCommands(
+                PipelineParts(commands: [arguments["command"] ?? .nothing]),
+                display: true
+            )
             throw RuntimeError("exit did not leave")
         }
         add("shellText") { [unowned self] arguments in

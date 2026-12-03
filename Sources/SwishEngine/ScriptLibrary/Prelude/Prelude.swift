@@ -72,7 +72,44 @@ struct ThrowingStream<Element> {
         }
         return false
     }
+
+    /// The items, read to the end: what a stage that is a method of the items collected is called
+    /// on.
+    func collected() throws -> [Element] {
+        var items: [Element] = []
+        while let item = try read() { items += item }
+        return items
+    }
+
+    /// What `body` gives, after reading every item: a stage that takes no input still lets the
+    /// stages before it run. A program's lines are not read, as a program may never end.
+    func drained<T>(then body: () throws -> T) throws -> T {
+        if !readsProgram(self) {
+            while try read() != nil {}
+        }
+        return try body()
+    }
 }
+
+/// Whether a stream reads the lines of a program.
+func readsProgram(_ stream: Any) -> Bool
+
+/// A stage's result as items: a sequence's elements, which a stream is already.
+func items<S: Sequence>(of sequence: S) -> ThrowingStream<S.Element>
+
+/// A stage's result as items: a value that is not a sequence is one item.
+func item<T>(_ value: T) -> ThrowingStream<T> { ThrowingStream<T>.of([value]) }
+
+/// A stage's result as items: nil is none.
+func item<T>(ifPresent value: T?) -> ThrowingStream<T> {
+    if let value { return ThrowingStream<T>.of([value]) }
+    return ThrowingStream<T>.of([])
+}
+
+/// A word of a command line as the parameter it is given to takes it: `5` for an `Int`, a path for
+/// a `FilePath`, a case's name for an enum. The checker has made sure a written word converts; a
+/// word that has a value in it is converted when it runs.
+func word<T>(_ text: String, as type: T.Type) throws -> T
 
 /// A command or task started in the background, which `await` joins and `jobs` lists. The type is the
 /// host's (Jobs.swift, `Job.implementation`); this is the one member whose type the prelude
@@ -189,6 +226,13 @@ struct Command {
         return command
     }
 
+    /// A redirect, as the methods above add it.
+    func redirecting(_ redirection: Redirection) -> Command {
+        var command = self
+        command.redirections = command.redirections + [redirection]
+        return command
+    }
+
     /// `e>o`: a descriptor to wherever another one goes at this point.
     func sending(_ fd: Int, to other: Int) -> Command {
         var command = self
@@ -224,10 +268,39 @@ struct Command {
 struct Pipeline {
     let input: Any?
     let commands: [Command]
+    /// The stages that are Swift, as one function of the lines the programs before them write,
+    /// which gives what the programs after them read: `#pipeline` decides which stages are Swift
+    /// and writes them as this (Docs/Design/typed-stages.md). The first `leading` commands are
+    /// before them.
+    var stages: Any? = nil
+    var leading = 0
+    /// The redirects and variables written on the Swift stages.
+    var redirections: [Redirection] = []
+    var variables: [String: String] = [:]
+    /// The pipeline as it was written, for `jobs` and messages.
+    var source: String? = nil
 
     init(_ commands: Command...) {
         self.input = nil
         self.commands = commands
+    }
+
+    /// Programs, with the Swift stages between them.
+    init(
+        _ leading: [Command],
+        stages: (ThrowingStream<String>) throws -> Any,
+        _ trailing: [Command],
+        redirections: [Redirection] = [],
+        variables: [String: String] = [:],
+        source: String? = nil
+    ) {
+        self.input = nil
+        self.commands = leading + trailing
+        self.stages = stages
+        self.leading = leading.count
+        self.redirections = redirections
+        self.variables = variables
+        self.source = source
     }
 
     /// Fed a value: its items, if it is a sequence.

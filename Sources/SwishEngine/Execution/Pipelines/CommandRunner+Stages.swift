@@ -71,6 +71,20 @@ extension CommandRunner {
         return stages
     }
 
+    /// A command `#pipeline` found to be a program: a builtin or one on the path.
+    func program(of command: CommandSpec) throws -> Stage {
+        guard case .text(let name)? = command.arguments.first else {
+            throw RuntimeError("a closure can't be a command name")
+        }
+        return try program(
+            command.arguments,
+            name,
+            command,
+            command.redirects,
+            command.environment
+        )
+    }
+
     /// A builtin or a program on the path.
     private func program(
         _ arguments: [CommandArgument],

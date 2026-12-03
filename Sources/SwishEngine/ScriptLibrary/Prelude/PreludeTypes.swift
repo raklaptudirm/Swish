@@ -43,8 +43,9 @@ extension PreludeTypes {
     /// The type of the items as they come.
     var streamType: TypeExpression { .named(stream, [.any]) }
 
-    /// A stream that gives what `read` does, one item at a time, until it gives nil.
-    func stream(_ source: @escaping () throws -> Value?) -> Value {
+    /// A stream that gives what `read` does, one item at a time, until it gives nil. One that
+    /// `readsProgram` gives a program's lines, which a stage may leave unread.
+    func stream(readsProgram: Bool = false, _ source: @escaping () throws -> Value?) -> Value {
         nonisolated(unsafe) let read = source  // safe: a stream is read by one stage at a time
         let function = Value(
             function: ImplementedSymbol.function(
@@ -53,7 +54,10 @@ extension PreludeTypes {
                 isThrowing: true
             ) { _ in try read().map { Value([$0]) } ?? .nothing }
         )
-        return make(stream, ["read": function, "source": Value(StreamSource(read))])
+        return make(
+            stream,
+            ["read": function, "source": Value(StreamSource(read, readsProgram: readsProgram))]
+        )
     }
 
     /// A stream of `items`.
@@ -91,6 +95,14 @@ extension PreludeTypes {
         return { iterator.next() }
     }
 
+    /// Whether a stream reads a program's lines.
+    func readsProgram(_ value: Value) -> Bool {
+        guard value.isInstance(of: .named(stream)),
+            let held = try? interpreter.value(forMember: "source", of: value)
+        else { return false }
+        return held.casting(to: StreamSource.self)?.readsProgram == true
+    }
+
     /// The prelude's `JSON` holding `value`.
     func jsonWrap(_ value: Value) -> Value { make(json, ["raw": value]) }
 
@@ -105,5 +117,11 @@ extension PreludeTypes {
 /// What the shell's own streams read with: held by the stream, so a stage reads it without a call.
 final class StreamSource: @unchecked Sendable, BridgedValue {
     let read: () throws -> Value?
-    init(_ read: @escaping () throws -> Value?) { self.read = read }
+    /// It reads a program's lines.
+    let readsProgram: Bool
+
+    init(_ read: @escaping () throws -> Value?, readsProgram: Bool = false) {
+        self.read = read
+        self.readsProgram = readsProgram
+    }
 }

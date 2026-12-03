@@ -93,6 +93,13 @@ extension CommandRunner {
             }
             single = nil
             switch stage {
+            case .segment(let stages, _, _):
+                // The lines of the programs before it, or none.
+                let lines = stream ?? .empty
+                let input = preludeTypes.stream(readsProgram: upstreamIsExternal) {
+                    try lines.next()
+                }
+                stream = self.elements(of: try interpreter.call(stages, with: [input]))
             case .value(let value):
                 stream = self.elements(of: value)
                 single = value

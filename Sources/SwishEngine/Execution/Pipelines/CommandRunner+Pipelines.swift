@@ -28,6 +28,9 @@ enum Stage {
     )
     /// A value feeding the pipeline, as in `[3, 1, 2] | sorted`.
     case value(Value)
+    /// The stages `#pipeline` found to be Swift, as one function of the lines the programs before
+    /// them write (`Pipeline.stages`).
+    case segment(Value, redirects: [ResolvedRedirect], environment: [(String, String)])
     /// A name that may be a method of what flows in, decided when the first item arrives
     /// (Shell+Resolving.swift).
     case deferred(DeferredStage)
@@ -38,7 +41,9 @@ enum Stage {
 
     var redirects: [ResolvedRedirect] {
         switch self {
-        case .external(_, _, let redirects, _), .function(_, _, let redirects, _): redirects
+        case .external(_, _, let redirects, _), .function(_, _, let redirects, _),
+            .segment(_, let redirects, _):
+            redirects
         case .deferred(let stage): stage.redirects
         case .value: []
         }
@@ -47,7 +52,9 @@ enum Stage {
     /// `NAME=value` given before the command.
     var environment: [(String, String)] {
         switch self {
-        case .external(_, _, _, let environment), .function(_, _, _, let environment): environment
+        case .external(_, _, _, let environment), .function(_, _, _, let environment),
+            .segment(_, _, let environment):
+            environment
         case .deferred(let stage): stage.environment
         case .value: []
         }

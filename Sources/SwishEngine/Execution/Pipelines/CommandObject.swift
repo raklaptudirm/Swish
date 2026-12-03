@@ -12,44 +12,44 @@ import SwishLibrary
 // Here is how they run: through the same machinery as a command typed at the
 // prompt.
 
+/// What a `Command` or a `Pipeline` value runs: its commands, the value fed in, and the stages
+/// `#pipeline` found to be Swift, between the first `leading` commands and the rest.
+struct PipelineParts {
+    var commands: [Value]
+    var input: Value? = nil
+    /// The Swift stages, as one function of the lines of the commands before them.
+    var stages: Value? = nil
+    var leading = 0
+    var redirections: [Value] = []
+    var variables: Value? = nil
+    /// How it was written, when that was kept.
+    var source: String? = nil
+}
+
 extension CommandRunner {
     /// The Swift bodies of `Command`'s and `Pipeline`'s methods that run them, by the names the
     /// prelude gives them.
     var commandMethods: [String: @Sendable ([String: Value]) throws -> Value] {
-        let methods: [String: ([Value], Value?) throws -> Value] = [
+        let methods: [String: (PipelineParts) throws -> Value] = [
             // As a statement: its output goes where the shell's does.
-            "run": { [unowned self] in statusValue(try runCommands($0, from: $1, display: true)) },
+            "run": { [unowned self] in statusValue(try runCommands($0, display: true)) },
             // In a chain or a condition: a function used as a command shows nothing.
-            "runQuietly": { [unowned self] in
-                statusValue(try runCommands($0, from: $1, display: false))
-            },
-            "check": { [unowned self] in try checkCommands($0, from: $1) },
-            "output": { [unowned self] in .output(try output($0, from: $1)) },
+            "runQuietly": { [unowned self] in statusValue(try runCommands($0, display: false)) },
+            "check": { [unowned self] in try checkCommands($0) },
+            "output": { [unowned self] in .output(try output($0)) },
             "start": { [unowned self] in
-                Value(
-                    try startJob(
-                        try stages(ofCommandValues: $0, from: $1),
-                        source: source($0, from: $1),
-                        capture: false
-                    )
-                )
+                Value(try startJob(try stages(of: $0), source: source(of: $0), capture: false))
             },
             "startCapturing": { [unowned self] in
-                Value(
-                    try startJob(
-                        try stages(ofCommandValues: $0, from: $1),
-                        source: source($0, from: $1),
-                        capture: true
-                    )
-                )
+                Value(try startJob(try stages(of: $0), source: source(of: $0), capture: true))
             },
         ]
         var bodies: [String: @Sendable ([String: Value]) throws -> Value] = [:]
         for (name, method) in methods {
             nonisolated(unsafe) let method = method
-            // A command alone, or a pipeline's commands and what it is fed.
+            // A command alone, or a pipeline's commands, what it is fed and its Swift stages.
             bodies["Command." + name] = { arguments in
-                try method([arguments["self"] ?? .nothing], nil)
+                try method(PipelineParts(commands: [arguments["self"] ?? .nothing]))
             }
             bodies["Pipeline." + name] = { arguments in
                 guard let pipeline = arguments["self"],
@@ -57,9 +57,20 @@ extension CommandRunner {
                 else {
                     throw RuntimeError("not a Pipeline")
                 }
+                func present(_ value: Value?) -> Value? {
+                    value.flatMap { $0.kind == .nothing ? nil : $0 }
+                }
                 return try method(
-                    commands,
-                    pipeline.field("input").flatMap { $0.kind == .nothing ? nil : $0 }
+                    PipelineParts(
+                        commands: commands,
+                        input: present(pipeline.field("input")),
+                        stages: present(pipeline.field("stages")),
+                        leading: pipeline.field("leading")?.casting(to: Int.self) ?? 0,
+                        redirections: pipeline.field("redirections")?.casting(to: [Value].self)
+                            ?? [],
+                        variables: present(pipeline.field("variables")),
+                        source: present(pipeline.field("source"))?.casting(to: String.self)
+                    )
                 )
             }
         }
@@ -112,20 +123,16 @@ extension CommandRunner {
         try interpreter.call(closure, with: [])
     }
 
-    func runCommands(_ commands: [Value], from input: Value?, display: Bool) throws -> Status {
-        try runPipeline(
-            try stages(ofCommandValues: commands, from: input),
-            source: source(commands, from: input),
-            display: display
-        )
+    func runCommands(_ parts: PipelineParts, display: Bool) throws -> Status {
+        try runPipeline(try stages(of: parts), source: source(of: parts), display: display)
     }
 
     /// As `try make`: failing throws a `CommandFailure`.
-    func checkCommands(_ commands: [Value], from input: Value?) throws -> Value {
-        let status = try runCommands(commands, from: input, display: true)
+    func checkCommands(_ parts: PipelineParts) throws -> Value {
+        let status = try runCommands(parts, display: true)
         if !status.succeeded {
             throw RuntimeError.commandFailure(
-                "\(source(commands, from: input)) failed with status \(status.number)",
+                "\(source(of: parts)) failed with status \(status.number)",
                 output: Output(text: "", status: status),
                 runner: self
             )
@@ -134,9 +141,9 @@ extension CommandRunner {
     }
 
     /// As `$(…)`: its output is gathered, whatever its status.
-    func output(_ commands: [Value], from input: Value?) throws -> Output {
+    func output(_ parts: PipelineParts) throws -> Output {
         var status = Status.success
-        let text = try capturing { status = try runCommands(commands, from: input, display: false) }
+        let text = try capturing { status = try runCommands(parts, display: false) }
         return output(text, status: status)
     }
 
@@ -173,13 +180,32 @@ extension CommandRunner {
         )
     }
 
-    func stages(ofCommandValues commands: [Value], from input: Value?) throws -> [Stage] {
-        try stages(input: input, commands: try commands.map(spec))
+    func stages(of parts: PipelineParts) throws -> [Stage] {
+        guard let swift = parts.stages else {
+            return try stages(input: parts.input, commands: try parts.commands.map(spec))
+        }
+        // `#pipeline` decided what each stage is: the commands are programs.
+        let programs = try parts.commands.map { command in
+            try program(of: try spec(command))
+        }
+        var environment: [(String, String)] = []
+        if let variables = parts.variables?.entries {
+            environment = variables.map { ($0.key.description, $0.value.description) }
+                .sorted { $0.0 < $1.0 }
+        }
+        let segment = Stage.segment(
+            swift,
+            redirects: try parts.redirections.map(redirect),
+            environment: environment
+        )
+        return programs[..<parts.leading] + [segment] + programs[parts.leading...]
     }
 
     /// The commands as a person would type them, for messages and `jobs`.
-    func source(_ commands: [Value], from input: Value?) -> String {
-        let typed = commands.map { command -> String in
+    func source(of parts: PipelineParts) -> String {
+        if let source = parts.source { return source }
+        let input = parts.input
+        let typed = parts.commands.map { command -> String in
             guard let words = command.field("words")?.casting(to: [Value].self) else {
                 return command.description
             }
