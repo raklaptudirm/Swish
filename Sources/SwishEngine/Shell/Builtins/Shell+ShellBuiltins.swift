@@ -366,11 +366,10 @@ extension Shell {
         for name in args {
             if let methods = runner.stageCallee(
                 name,
-                of: preludeTypes.streamType,
-                receiver: .stream
+                of: preludeTypes.streamType
             )
                 ?? (runner.stageNames.sequence.contains(name)
-                    ? runner.stageCallee(name, of: .list(.any), receiver: .collected) : nil)
+                    ? runner.stageCallee(name, of: .list(.any)) : nil)
             {
                 for method in methods.overloads {
                     writeAll(runner.stdoutFD, "\(name): sequence method \(method.usage)\n")

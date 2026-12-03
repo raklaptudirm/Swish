@@ -18,22 +18,11 @@ enum Stage {
         redirects: [ResolvedRedirect],
         environment: [(String, String)]
     )
-    /// A Swish function, which runs in the shell's own process; or a method of what flows in, as in
-    /// `[p1, p2] | describe`.
-    case function(
-        Callee,
-        [CommandArgument],
-        redirects: [ResolvedRedirect],
-        environment: [(String, String)]
-    )
     /// A value feeding the pipeline, as in `[3, 1, 2] | sorted`.
     case value(Value)
     /// The stages `#pipeline` found to be Swift, as one function of the lines the programs before
     /// them write (`Pipeline.stages`).
     case segment(Value, redirects: [ResolvedRedirect], environment: [(String, String)])
-    /// A name that may be a method of what flows in, decided when the first item arrives
-    /// (Shell+Resolving.swift).
-    case deferred(DeferredStage)
 
     var isExternal: Bool {
         if case .external = self { true } else { false }
@@ -41,10 +30,7 @@ enum Stage {
 
     var redirects: [ResolvedRedirect] {
         switch self {
-        case .external(_, _, let redirects, _), .function(_, _, let redirects, _),
-            .segment(_, let redirects, _):
-            redirects
-        case .deferred(let stage): stage.redirects
+        case .external(_, _, let redirects, _), .segment(_, let redirects, _): redirects
         case .value: []
         }
     }
@@ -52,10 +38,7 @@ enum Stage {
     /// `NAME=value` given before the command.
     var environment: [(String, String)] {
         switch self {
-        case .external(_, _, _, let environment), .function(_, _, _, let environment),
-            .segment(_, _, let environment):
-            environment
-        case .deferred(let stage): stage.environment
+        case .external(_, _, _, let environment), .segment(_, _, let environment): environment
         case .value: []
         }
     }
@@ -78,16 +61,8 @@ extension CommandRunner {
     private func runStages(_ stages: [Stage], source: String, display: Bool) throws -> Status {
         if stages.count == 1 {
             switch stages[0] {
-            // A function reading a file (`double < numbers`) streams it, below.
-            case .function(let callee, let args, let redirects, let environment)
-            where callee.receiver == nil && !redirects.contains(where: { $0.fd == 0 }):
-                return try withEnvironment(environment) {
-                    try withRedirects(redirects, recovering: { .exited($0.status) }) { _, _ in
-                        try callCommand(callee, args, display: display)
-                    }
-                }
             // Swift stages alone are run as a function called alone is: their result is shown if
-            // asked, and is the status.
+            // asked, and is the status. Reading a file (`double < numbers`), they stream it, below.
             case .segment(let stages, let redirects, let environment)
             where !redirects.contains(where: { $0.fd == 0 }):
                 return try withEnvironment(environment) {

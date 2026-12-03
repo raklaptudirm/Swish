@@ -101,7 +101,6 @@ extension Shell {
                     : Callee(
                         name: use.name,
                         overloads: functions.map(Symbol.function),
-                        receiver: nil,
                         marks: programKnowledge.scriptMarks
                     )
             else { continue }

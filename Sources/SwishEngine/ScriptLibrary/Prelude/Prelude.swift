@@ -199,9 +199,9 @@ struct Spread {
     init(_ value: Any) { self.value = value }
 }
 
-/// A program or function with its words, to run by hand: what a command
-/// typed at the prompt means. A word is a String, a `Glob`, a `Spread` or
-/// a closure; the first is the name.
+/// A program or builtin with its words, to run by hand: a stage of a
+/// command line that `#pipeline` found to be a program. A word is a String,
+/// a `Glob` or a `Spread`; the first is the name.
 ///
 ///     Command("ls", "-la", Glob("*.swift")).writing(1, to: "out").run()
 struct Command {
@@ -209,8 +209,6 @@ struct Command {
     var isExternal: Bool = false
     var redirections: [Redirection] = []
     var variables: [String: String] = [:]
-    /// A call's arguments, as a tuple: `sorted(by: "size")` after a `|`.
-    var arguments: Any? = nil
 
     init(_ words: Any...) { self.words = words }
 
@@ -263,13 +261,6 @@ struct Command {
         return command
     }
 
-    /// `sorted(by: "size")` after a `|`: the stage called with these.
-    func calling(_ arguments: Any) -> Command {
-        var command = self
-        command.arguments = arguments
-        return command
-    }
-
     /// Runs it as a statement does, its output going where the shell's does.
     func run() -> Status
     /// Runs it as part of a chain or a condition does: a function used as a
@@ -285,9 +276,10 @@ struct Command {
     func startCapturing() -> Job<Output>
 }
 
-/// Commands joined by `|`, fed a value or nothing.
+/// Commands joined by `|`, fed a value or nothing, with the Swift stages
+/// `#pipeline` decided between them.
 ///
-///     Pipeline(from: [3, 1, 2], Command("sorted")).run()
+///     Pipeline(from: ["b", "a"], Command("sort")).run()
 struct Pipeline {
     let input: Any?
     let commands: [Command]

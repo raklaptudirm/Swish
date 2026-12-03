@@ -190,7 +190,7 @@ private func failure(_ source: String, variables: Set<String> = []) -> Reader.Fa
 @Test func redirectsInOrder() throws {
     #expect(
         try cure("sort < in e>o > out")
-            == #"#pipeline(stage: "sort", redirect: Redirection.reading(0, from: "in"), redirect: Redirection.sending(2, to: 1), redirect: Redirection.writing(1, to: "out"), source: "sort < in e>o > out").run()"#
+            == #"#pipeline(stage: "sort", input: Redirection.reading(0, from: "in"), redirect: Redirection.sending(2, to: 1), redirect: Redirection.writing(1, to: "out"), source: "sort < in e>o > out").run()"#
     )
     #expect(
         try cure("make o+e>> log")

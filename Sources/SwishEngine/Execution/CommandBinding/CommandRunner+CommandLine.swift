@@ -11,19 +11,12 @@ struct BoundCall {
     var penalty: Int
     /// The values each parameter was given, by its name: several for a variadic one.
     var bound: [String: [Value]]
-    /// A stage written as a call, `sorted(by: "size")`, is bound by Swift's rules instead: its
-    /// arguments as written.
-    var written: [(label: String?, value: Value)]?
 
-    /// What the call is made with, in the order the parameters are declared. `input` is what a pipe
-    /// feeds the parameter that takes it.
-    func arguments(input: (name: String, value: Value)? = nil) -> [(label: String?, value: Value)] {
-        if let written { return written }
+    /// What the call is made with, in the order the parameters are declared.
+    func arguments() -> [(label: String?, value: Value)] {
         var made: [(label: String?, value: Value)] = []
         for parameter in callee.parameters[overload] {
-            if let input, parameter.name == input.name {
-                made.append((parameter.label, input.value))
-            } else if let values = bound[parameter.name] {
+            if let values = bound[parameter.name] {
                 for (index, value) in values.enumerated() {
                     made.append((index == 0 ? parameter.label : nil, value))
                 }
@@ -67,14 +60,9 @@ extension CommandRunner {
         return .success
     }
 
-    /// Calls the function a callee names, or its method on `receiver`. A failure is the shell's own
-    /// error.
-    func invoke(
-        _ callee: Callee,
-        _ arguments: [(label: String?, value: Value)],
-        on receiver: Value? = nil
-    ) throws -> Value {
-        try interpreter.call(callee.name, on: receiver, arguments: arguments)
+    /// Calls the function a callee names. A failure is the shell's own error.
+    func invoke(_ callee: Callee, _ arguments: [(label: String?, value: Value)]) throws -> Value {
+        try interpreter.call(callee.name, arguments: arguments)
     }
 
     /// Derives a command-line interface from the signature (see
@@ -88,24 +76,6 @@ extension CommandRunner {
         to callee: Callee,
         excludingInput: Bool
     ) throws -> BoundCall {
-        // A stage written as a call binds as a call does, without the input.
-        let written = args.compactMap { argument -> (label: String?, value: Value)? in
-            if case .call(let call) = argument { call } else { nil }
-        }
-        if !written.isEmpty {
-            for (index, overload) in callee.overloads.enumerated() {
-                if let taken = arguments(written, for: overload) {
-                    return BoundCall(
-                        callee: callee,
-                        overload: index,
-                        penalty: 0,
-                        bound: [:],
-                        written: taken
-                    )
-                }
-            }
-            return BoundCall(callee: callee, overload: 0, penalty: 0, bound: [:], written: written)
-        }
         // Which words each parameter gets is decided without values (CommandLineBinder.swift); here
         // they are made.
         let shapes = args.map { argument -> CommandWordShape in
@@ -176,8 +146,7 @@ extension CommandRunner {
             callee: callee,
             overload: binding.overload,
             penalty: binding.penalty,
-            bound: bound,
-            written: nil
+            bound: bound
         )
     }
 

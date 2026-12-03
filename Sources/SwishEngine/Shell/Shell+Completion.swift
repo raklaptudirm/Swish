@@ -67,10 +67,9 @@ extension Shell {
         } else if word.hasPrefix("-") && context.quote == nil,
             let functions = runner.stageCallee(
                 context.words[0],
-                of: preludeTypes.streamType,
-                receiver: .stream
+                of: preludeTypes.streamType
             )
-                ?? runner.stageCallee(context.words[0], of: .list(.any), receiver: .collected)
+                ?? runner.stageCallee(context.words[0], of: .list(.any))
                 ?? runner.commandFunctions(named: context.words[0])
                 ?? runner.stageFunctions(named: context.words[0])
         {
@@ -111,8 +110,8 @@ extension Shell {
             }
             for name in runner.stageNames.methods {
                 let callee =
-                    runner.stageCallee(name, of: preludeTypes.streamType, receiver: .stream)
-                    ?? runner.stageCallee(name, of: .list(.any), receiver: .collected)
+                    runner.stageCallee(name, of: preludeTypes.streamType)
+                    ?? runner.stageCallee(name, of: .list(.any))
                 guard let callee,
                     runner.stageNames.streams.contains(name)
                         || TypeExpression.list(.any).members(named: name, in: interpreter)

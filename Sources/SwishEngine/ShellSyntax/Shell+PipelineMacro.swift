@@ -40,6 +40,8 @@ struct PipelineExpander {
         var call: [(label: String?, placeholder: String)]?
         var environment: [String] = []
         var redirects: [String] = []
+        /// Whether a redirect gives it a file's lines to read (`input:`).
+        var readsFile = false
 
         /// What a stage is called.
         enum Name {
@@ -148,6 +150,9 @@ struct PipelineExpander {
                 switch label {
                 case "environment": stages[last].environment.append(argument.placeholder)
                 case "redirect": stages[last].redirects.append(argument.placeholder)
+                case "input":
+                    stages[last].redirects.append(argument.placeholder)
+                    stages[last].readsFile = true
                 case "spread": stages[last].words.append(.spread(argument.placeholder))
                 case "glob": stages[last].words.append(.glob(argument.placeholder))
                 case "call":
@@ -202,6 +207,8 @@ struct PipelineExpander {
         var result: String?
 
         for stage in stages {
+            // A first stage that reads a file reads its lines, as one after a program would.
+            if stage.readsFile, case .start = flow { flow = .lines }
             if !trailing.isEmpty || stage.isProgram {
                 // After the programs that read the Swift stages' items, only programs: there is
                 // one run of Swift stages.
@@ -327,6 +334,12 @@ struct PipelineExpander {
         }
 
         guard let name = stage.written else { return nil }
+        // `--help` on a function shows it, as `help` does.
+        if let function = functions(named: name),
+            runner.helpRequested(stage.words.map(\.shape), for: function)
+        {
+            return attempt("help(\(Reader.string(literal: name)))")
+        }
         if case .start = flow {
             // The first stage: a function called once, with every word.
             guard let function = functions(named: name) else { return nil }
@@ -424,7 +437,6 @@ struct PipelineExpander {
             let callee = Callee(
                 name: name,
                 overloads: methods,
-                receiver: nil,
                 marks: shell.programKnowledge.scriptMarks
             )
             guard let called = call(stage, callee, excludingInput: false, input: nil) else {
@@ -442,7 +454,6 @@ struct PipelineExpander {
         return Callee(
             name: name,
             overloads: functions,
-            receiver: nil,
             marks: shell.programKnowledge.scriptMarks
         )
     }
@@ -497,7 +508,21 @@ struct PipelineExpander {
         _ callee: Callee,
         excludingInput: Bool
     ) throws -> CommandLineBinding {
-        try runner.bindCommandLine(
+        // An enum the program declares has no cases when it is checked: a word for one is read
+        // against the cases the checker knows.
+        var members: [String: [Symbol]] = [:]
+        for parameter in callee.parameters.joined() {
+            let element = CommandRunner.collection(parameter.type)?.element
+            for type in [parameter.type, element].compactMap(\.self) {
+                guard case .named(let named) = type.optionalWrapped ?? type else { continue }
+                members[named.reference.name] = expansion.members(of: .named(named.reference, []))
+            }
+        }
+        let known = shell.programKnowledge.staticMembers
+        shell.programKnowledge.staticMembers = known.merging(members) { old, _ in old }
+        defer { shell.programKnowledge.staticMembers = known }
+
+        return try runner.bindCommandLine(
             stage.words.map(\.shape),
             to: callee,
             excludingInput: excludingInput

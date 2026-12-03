@@ -104,12 +104,10 @@ extension CommandRunner {
         stageNames.methods.contains(name)
     }
 
-    /// The members of a type named `name`, as a callee a stage can call on a receiver made as
-    /// `receiver` says.
+    /// The members of a type named `name`, as a callee a stage can call on a value of the type.
     func stageCallee(
         _ name: String,
         of type: TypeExpression,
-        receiver: StageReceiver,
         includingMutating: Bool = false
     ) -> Callee? {
         let members = type.members(named: name, in: interpreter)
@@ -122,14 +120,14 @@ extension CommandRunner {
                 }
             }
         guard !members.isEmpty else { return nil }
-        return Callee(name: name, overloads: members, receiver: receiver)
+        return Callee(name: name, overloads: members)
     }
 
     /// What `name` is after a `|`: a method of the items as they come (a `ThrowingStream`'s), or what every
     /// sequence has, or one of any type's. In the order the stage looks.
     func stageMethods(named name: String) -> Callee? {
-        stageCallee(name, of: preludeTypes.streamType, receiver: .stream)
-            ?? stageCallee(name, of: .list(.any), receiver: .collected)
+        stageCallee(name, of: preludeTypes.streamType)
+            ?? stageCallee(name, of: .list(.any))
             ?? stageFunctions(named: name)
     }
 
@@ -138,9 +136,9 @@ extension CommandRunner {
     func stageFunctions(named name: String) -> Callee? {
         let candidates = interpreter.types.filter(\.isBuiltin).sorted { $0.name < $1.name }
             .flatMap {
-                stageCallee(name, of: $0.typeExpression, receiver: .collected)?.overloads ?? []
+                stageCallee(name, of: $0.typeExpression)?.overloads ?? []
             }
         return candidates.isEmpty
-            ? nil : Callee(name: name, overloads: candidates, receiver: .collected)
+            ? nil : Callee(name: name, overloads: candidates)
     }
 }

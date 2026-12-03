@@ -7,7 +7,7 @@ import SwishLibrary
 // shell's constructs (Docs/Design/desugaring.md).
 //
 //     Command("ls", "-la", Glob("*.swift")).writing(1, to: "out").run()
-//     Pipeline(from: xs, Command("sorted"), Command("prefix", "3")).output()
+//     Pipeline(from: xs, Command("grep", "a"), Command("head", "-3")).output()
 //
 // Here is how they run: through the same machinery as a command typed at the
 // prompt.
@@ -261,18 +261,6 @@ extension CommandRunner {
         if let variables = command.field("variables")?.entries {
             spec.environment = variables.map { ($0.key.description, $0.value.description) }
                 .sorted { $0.0 < $1.0 }
-        }
-
-        // `(by: "size")`: the tuple's elements, as arguments; a position is no label.
-        if let call = command.field("arguments"), call.kind != .nothing {
-            if call.kind == .tuple, let tuple = call.fields {
-                spec.call = tuple.entries.map {
-                    (label: Int($0.key) == nil ? $0.key : nil, value: $0.value)
-                }
-            } else {
-                // `(x)` is x, not a tuple of one.
-                spec.call = [(label: nil, value: call)]
-            }
         }
 
         return spec

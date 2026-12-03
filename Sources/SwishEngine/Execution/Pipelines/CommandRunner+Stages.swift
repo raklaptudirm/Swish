@@ -8,67 +8,13 @@ struct CommandSpec {
     var external = false
     var redirects: [ResolvedRedirect] = []
     var environment: [(String, String)] = []
-    /// Arguments written as a call, `sorted(by: "size")`; a `.case` waits for its parameter's type.
-    var call: [(label: String?, value: Value)]? = nil
 }
 
 extension CommandRunner {
-    /// The stages of commands fed `input`, if any.
+    /// The stages of commands fed `input`, if any: each a program, as `#pipeline` decided (a
+    /// `Command` written by hand is one too).
     func stages(input: Value?, commands: [CommandSpec]) throws -> [Stage] {
-        var stages: [Stage] = []
-        if let input { stages.append(.value(input)) }
-
-        for command in commands {
-            var arguments = command.arguments
-            guard case .text(let name)? = arguments.first else {
-                throw RuntimeError("a closure can't be a command name")
-            }
-
-            if let call = command.call {
-                guard !command.external else {
-                    throw RuntimeError("a program can't be called with (…)")
-                }
-                arguments += call.map(CommandArgument.call)
-            }
-
-            let redirects = command.redirects
-            let environment = command.environment
-            let rest = Array(arguments.dropFirst())
-
-            // A function if one has that name, else a program; or a method of what flows in, which
-            // is found when the first item arrives (Shell+Resolving.swift).
-            func function(_ callee: Callee?) throws -> Stage {
-                guard let callee else { throw RuntimeError("\(name): not found") }
-                return .function(callee, rest, redirects: redirects, environment: environment)
-            }
-
-            func fallback() throws -> Stage {
-                if !command.external, let callee = commandFunctions(named: name) {
-                    return try function(callee)
-                }
-                return try program(arguments, name, command, redirects, environment)
-            }
-
-            if !command.external, (input != nil || !stages.isEmpty),
-                isMemberName(name) || isStageMethod(name)
-            {
-                stages.append(
-                    .deferred(
-                        DeferredStage(
-                            name: name,
-                            arguments: rest,
-                            redirects: redirects,
-                            environment: environment,
-                            fallback: fallback
-                        )
-                    )
-                )
-            } else {
-                stages.append(try fallback())
-            }
-        }
-
-        return stages
+        (input.map { [Stage.value($0)] } ?? []) + (try commands.map(program(of:)))
     }
 
     /// A command `#pipeline` found to be a program: a builtin or one on the path.

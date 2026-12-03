@@ -111,8 +111,6 @@ struct Callee {
     var name: String
     /// One for each overload.
     var overloads: [Symbol]
-    /// What the receiver is made of, for a method of what flows in; nil for a function by its name.
-    var receiver: StageReceiver?
     /// What messages and help call it, when that is not its name: a script's `main` is the script.
     var shownName: String?
     /// What a script's own functions mark their parameters with (`@input`, `@flag("n")`), by

@@ -95,7 +95,10 @@ extension Reader {
             arguments.append("environment: \(environment(command))")
         }
         for redirect in command.redirects {
-            arguments.append("redirect: Redirection.\(emit(redirect))")
+            // Standard input from a file is what the stage reads: its lines.
+            let reads =
+                if case .file(_, .read) = redirect.target { redirect.fd == 0 } else { false }
+            arguments.append((reads ? "input" : "redirect") + ": Redirection.\(emit(redirect))")
         }
         return arguments
     }
@@ -116,10 +119,6 @@ extension Reader {
 
         if !command.environment.isEmpty { out += ".environment(\(environment(command)))" }
         for redirect in command.redirects { out += ".\(emit(redirect))" }
-        if let call = command.call {
-            let arguments = call.map { ($0.label.map { "\($0): " } ?? "") + $0.value }
-            out += ".calling((\(arguments.joined(separator: ", "))))"
-        }
         return out
     }
 

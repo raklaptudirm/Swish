@@ -120,7 +120,6 @@ extension Shell {
             : Callee(
                 name: name,
                 overloads: functions.map(Symbol.function),
-                receiver: nil,
                 marks: programKnowledge.scriptMarks
             )
     }
