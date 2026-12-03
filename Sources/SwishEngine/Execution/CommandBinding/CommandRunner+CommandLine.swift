@@ -93,6 +93,17 @@ extension CommandRunner {
             if case .call(let call) = argument { call } else { nil }
         }
         if !written.isEmpty {
+            for (index, overload) in callee.overloads.enumerated() {
+                if let taken = arguments(written, for: overload) {
+                    return BoundCall(
+                        callee: callee,
+                        overload: index,
+                        penalty: 0,
+                        bound: [:],
+                        written: taken
+                    )
+                }
+            }
             return BoundCall(callee: callee, overload: 0, penalty: 0, bound: [:], written: written)
         }
         // Which words each parameter gets is decided without values (CommandLineBinder.swift); here

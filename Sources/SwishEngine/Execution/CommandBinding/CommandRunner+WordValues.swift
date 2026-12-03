@@ -24,9 +24,9 @@ extension CommandRunner {
             return enumCase(from: text, of: type, reference: reference)
         }
 
-        // A `String`, or a one-letter `Character`, which Swiit holds as one; then an initializer
-        // that cannot fail on text.
-        if let literal = interpreter.converted(Value(text), to: type) { return literal }
+        // The word as a text literal of the type, as Swift reads `let c: Character = "x"`; then an
+        // initializer that cannot fail on text.
+        if let literal = interpreter.textLiteral(text, as: type) { return literal }
         // The initializer takes the word as its own parameter type is made from it: a `Substring`
         // by its text literal, since Swift does not turn a `String` into one.
         guard let parameter = textInitializer(of: type),
@@ -79,7 +79,7 @@ extension CommandRunner {
     }
 
     /// Whether a word can be a value of a Swift type at all: it has one of those initializers, or
-    /// is a type Swift writes as a single-character literal (`Character`), which `converted` checks.
+    /// is a type Swift writes as a single-character literal (`Character`), which `textLiteral` makes.
     /// The literal protocols are told by their requirements, the initializers named here, as
     /// `conforms(to:)` doesn't yet tell them apart for a Swift type.
     private func hasTextInitializer(_ type: TypeExpression) -> Bool {

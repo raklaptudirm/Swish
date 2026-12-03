@@ -28,7 +28,7 @@ import Testing
     // A word is a literal first: one letter for a Character, which a longer word is not, and
     // never a trap.
     let character = TypeExpression.named(TypeRef(named: "Character", in: shell.interpreter)!)
-    #expect(shell.runner.value(forWord: "a", as: character) == "a")
+    #expect(shell.runner.value(forWord: "a", as: character) == Character("a").value)
     #expect(shell.runner.value(forWord: "ab", as: character) == nil)
     #expect(
         shell.runner.value(

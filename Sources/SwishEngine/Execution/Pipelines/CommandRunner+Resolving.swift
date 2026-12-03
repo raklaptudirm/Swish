@@ -103,7 +103,9 @@ extension CommandRunner {
                 }
                 do {
                     if !written.isEmpty {
-                        guard callee.overloads.contains(where: { accepts($0, written) }) else {
+                        guard
+                            callee.overloads.contains(where: { arguments(written, for: $0) != nil })
+                        else {
                             throw RuntimeError("\(name): no overload accepts these arguments")
                         }
                         return (stage, replay)
@@ -157,29 +159,42 @@ extension CommandRunner {
 }
 
 extension CommandRunner {
-    /// Whether a call with these arguments could mean the function: by their labels, and whether
-    /// each converts to the type its parameter has (a one-letter text to a `Character`).
-    func accepts(_ symbol: Symbol, _ arguments: [(label: String?, value: Value)]) -> Bool {
-        guard let parameters = symbol.callable?.signature.parameters else { return false }
+    /// The arguments of a stage written as a call as the function takes them, or nil if it can't:
+    /// by their labels, each as its parameter's type. A text is also read as a text literal of that
+    /// type (`split(separator: " ")`), as Swift reads the literal it was: a stage's arguments are
+    /// made before its function is known.
+    func arguments(
+        _ arguments: [(label: String?, value: Value)],
+        for symbol: Symbol
+    ) -> [(label: String?, value: Value)]? {
+        guard let parameters = symbol.callable?.signature.parameters else { return nil }
         var next = 0
         var given: Set<String> = []
+        var taken: [(label: String?, value: Value)] = []
         for argument in arguments {
             guard
                 let index = parameters[next...].firstIndex(where: { $0.label == argument.label })
                     ?? parameters.firstIndex(where: {
                         $0.arity == .variadic && $0.label == argument.label
                     })
-            else { return false }
+            else { return nil }
             let parameter = parameters[index]
-            guard
-                parameter.type.isUnknown
-                    || interpreter.converted(argument.value, to: parameter.type) != nil
-            else {
-                return false
-            }
+            guard let value = self.argument(argument.value, as: parameter.type) else { return nil }
+            taken.append((argument.label, value))
             given.insert(parameter.name)
             next = parameter.arity == .variadic ? index : index + 1
         }
-        return parameters.allSatisfy { given.contains($0.name) || $0.arity != .required }
+        guard parameters.allSatisfy({ given.contains($0.name) || $0.arity != .required }) else {
+            return nil
+        }
+        return taken
+    }
+
+    /// `value` as a parameter of `type` takes it, a text also as a text literal of the type.
+    private func argument(_ value: Value, as type: TypeExpression) -> Value? {
+        if type.isUnknown { return value }
+        if let converted = interpreter.converted(value, to: type) { return converted }
+        guard let text = try? String(value) else { return nil }
+        return interpreter.textLiteral(text, as: type)
     }
 }
