@@ -198,7 +198,7 @@ extension CommandRunner {
             redirects: try parts.redirections.map(redirect),
             environment: environment
         )
-        return programs[..<parts.leading] + [segment] + programs[parts.leading...]
+        return Array(programs[..<parts.leading]) + [segment] + programs[parts.leading...]
     }
 
     /// The commands as a person would type them, for messages and `jobs`.
