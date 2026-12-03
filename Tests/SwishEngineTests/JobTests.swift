@@ -342,15 +342,18 @@ private func run(_ source: String) throws -> String {
 }
 
 @Test func asyncLetAndForTryAwaitInTheShell() throws {
-    let start = Date()
     let source = """
         func slow(_ n: Int) async -> Int { try? await Task.sleep(nanoseconds: 300_000_000); return n }
         async let a = slow(1)
         async let b = slow(2)
         print(await a + b)
         """
-    #expect(try run(source) == "3\n")
-    #expect(Date().timeIntervalSince(start) < 0.55)
+    // The two waits overlap: less than the 0.6 seconds they take one after the other, counted from
+    // a shell that is ready.
+    let shell = Shell()
+    let start = Date()
+    #expect(try onLargeStack { try shell.runner.capturing { shell.execute(source) } } == "3\n")
+    #expect(Date().timeIntervalSince(start) < 0.6)
     #expect(
         try run(
             #"let j = async $(sh -c 'echo a; echo b'); for try await line in j.lines() { print("got", line) }"#
