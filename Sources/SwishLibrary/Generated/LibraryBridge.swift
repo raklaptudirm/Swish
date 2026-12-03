@@ -19,7 +19,7 @@ public enum LibraryBridge {
         type83,
         type90,
     ]
-    public static let functions: [ImplementedSymbol] = [member91, member92, member93, member94, member95]
+    public static let functions: [ImplementedSymbol] = [member91, member92, member93, member94, member95, member96]
     private static let member0: ImplementedSymbol = ImplementedSymbol.property("name", summary: "", type: .string, get: { selfValue in
 let receiver: DisplayColumn = try selfValue.unboxing(DisplayColumn.self)
                 let result = receiver.name
@@ -553,12 +553,17 @@ let result: [FileEntry] = ls(try Value.Bridging.list(arguments[0]).map { try $0.
                 return Value(list: result.map { Value(boxing: $0, as: .init(nativeType: "FileEntry")) })
 })
 
-    private static let member94: ImplementedSymbol = ImplementedSymbol.function(name: "readInputLine", summary: "A line of standard input, or nil at its end.", signature: Symbol.Signature(parameters: [Symbol.Parameter(label: "strippingNewline", name: "strippingNewline", type: .bool, arity: .defaulted(.value(true)))], returns: .optional(.string), throwing: .no, isAsync: false, generics: []), body: { arguments in
+    private static let member94: ImplementedSymbol = ImplementedSymbol.function(name: "ls", summary: "Lists directory contents, from paths held in an array: what `ls` calls, and what a glob is given to, since Swift cannot pass an array on as arguments.", signature: Symbol.Signature(parameters: [Symbol.Parameter(label: nil, name: "paths", type: .list(.named(.init(nativeType: "FilePath")))), Symbol.Parameter(label: "all", name: "all", type: .bool, arity: .defaulted(.value(false)))], returns: .list(.named(.init(nativeType: "FileEntry"))), throwing: .no, isAsync: false, generics: []), body: { arguments in
+let result: [FileEntry] = ls(try Value.Bridging.list(arguments[0]).map { try $0.unboxing(FilePath.self) }, all: try Bool(arguments[1]))
+                return Value(list: result.map { Value(boxing: $0, as: .init(nativeType: "FileEntry")) })
+})
+
+    private static let member95: ImplementedSymbol = ImplementedSymbol.function(name: "readInputLine", summary: "A line of standard input, or nil at its end.", signature: Symbol.Signature(parameters: [Symbol.Parameter(label: "strippingNewline", name: "strippingNewline", type: .bool, arity: .defaulted(.value(true)))], returns: .optional(.string), throwing: .no, isAsync: false, generics: []), body: { arguments in
 let result = readInputLine(strippingNewline: try Bool(arguments[0]))
                 return (result.map { $0.value } ?? .nothing)
 })
 
-    private static let member95: ImplementedSymbol = ImplementedSymbol.function(name: "ps", summary: "Lists running processes. Memory and CPU time are only known for your own processes.", signature: Symbol.Signature(parameters: [], returns: .list(.named(.init(nativeType: "ProcessEntry"))), throwing: .no, isAsync: false, generics: []), body: { arguments in
+    private static let member96: ImplementedSymbol = ImplementedSymbol.function(name: "ps", summary: "Lists running processes. Memory and CPU time are only known for your own processes.", signature: Symbol.Signature(parameters: [], returns: .list(.named(.init(nativeType: "ProcessEntry"))), throwing: .no, isAsync: false, generics: []), body: { arguments in
 let result: [ProcessEntry] = ps()
                 return Value(list: result.map { Value(boxing: $0, as: .init(nativeType: "ProcessEntry")) })
 })

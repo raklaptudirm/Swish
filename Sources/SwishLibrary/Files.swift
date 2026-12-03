@@ -58,11 +58,11 @@ public func ls(_ paths: FilePath..., all: Bool = false) -> [FileEntry] {
     ls(paths, all: all)
 }
 
-/// Lists directory contents, from paths held in an array: what `ls` calls, since Swift cannot pass
-/// an array on as arguments.
+/// Lists directory contents, from paths held in an array: what `ls` calls, and what a glob is given
+/// to, since Swift cannot pass an array on as arguments.
 /// - Parameter paths: files or directories to list (default: the current directory)
 /// - Parameter all: include hidden files
-package func ls(_ paths: [FilePath], all: Bool = false) -> [FileEntry] {
+public func ls(_ paths: [FilePath], all: Bool = false) -> [FileEntry] {
     var entries: [FileEntry] = []
     var errors: [any Error] = []
     for path in (paths.isEmpty ? [FilePath(".")] : paths).map(\.string) {

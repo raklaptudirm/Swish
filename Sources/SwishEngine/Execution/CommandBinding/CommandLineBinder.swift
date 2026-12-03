@@ -121,6 +121,19 @@ extension CommandRunner {
             let fewest = bestMatches.map(generic).min()!
             bestMatches = bestMatches.filter { generic($0) == fewest }
         }
+        if bestMatches.count > 1 {
+            // Then one that takes words as arguments (a variadic parameter) beats one that takes
+            // them in an array: words are written as a call's arguments are.
+            let arrays = { (match: CommandLineBinding) in
+                overloads[match.overload]
+                    .filter {
+                        !$0.isVariadic && CommandRunner.collection($0.type) != nil
+                    }
+                    .count
+            }
+            let fewest = bestMatches.map(arrays).min()!
+            bestMatches = bestMatches.filter { arrays($0) == fewest }
+        }
 
         guard bestMatches.count == 1 else {
             throw RuntimeError(

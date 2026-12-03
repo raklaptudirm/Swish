@@ -37,7 +37,7 @@ private func modes(
     try source.split(separator: ";")
         .map { unit in
             let cured = try cure(String(unit), variables: variables, functions: functions)
-            return cured.contains("Command(") || cured.contains("Pipeline(")
+            return cured.contains("#pipeline(") || cured.contains("Command(")
                 ? "command" : "expression"
         }
 }
@@ -78,11 +78,17 @@ private func failure(_ source: String, variables: Set<String> = []) -> Reader.Fa
 
 @Test func declarationsBindForLaterStatements() throws {
     #expect(try cure("let n = 1\nn > 0") == "let n = 1\nn > 0")
-    #expect(try cure("if true { let y = 1 }\ny") == "if true { let y = 1 }\nCommand(\"y\").run()")
+    #expect(
+        try cure("if true { let y = 1 }\ny")
+            == "if true { let y = 1 }\n#pipeline(stage: \"y\", source: \"y\").run()"
+    )
 }
 
 @Test func caretForcesCommandMode() throws {
-    #expect(try cure("^n -la", variables: ["n"]) == #"Command("n", "-la").external().run()"#)
+    #expect(
+        try cure("^n -la", variables: ["n"])
+            == #"#pipeline(program: "n", "-la", source: "^n -la").run()"#
+    )
 }
 
 @Test func assignmentNeedsABoundName() throws {
@@ -98,61 +104,84 @@ private func failure(_ source: String, variables: Set<String> = []) -> Reader.Fa
     )
     #expect(
         try cure("func greet() {}\ngreet Rak")
-            == "func greet() {}\nCommand(\"greet\", \"Rak\").run()"
+            == "func greet() {}\n#pipeline(stage: \"greet\", \"Rak\", source: \"greet Rak\").run()"
     )
 }
 
 @Test func controlFlowStatementsAreSwifts() throws {
     #expect(
-        try cure("for x in [1] { echo hi }") == #"for x in [1] { Command("echo", "hi").run() }"#
+        try cure("for x in [1] { echo hi }")
+            == #"for x in [1] { #pipeline(stage: "echo", "hi", source: "echo hi").run() }"#
     )
     #expect(
         try cure("if true { echo a } else { echo b }")
-            == #"if true { Command("echo", "a").run() } else { Command("echo", "b").run() }"#
+            == #"if true { #pipeline(stage: "echo", "a", source: "echo a").run() } else { #pipeline(stage: "echo", "b", source: "echo b").run() }"#
     )
 }
 
 // MARK: Words
 
 @Test func quotingAndEscapes() throws {
-    #expect(try cure(#"echo 'a $b' "c d" e\ f"#) == #"Command("echo", "a $b", "c d", "e f").run()"#)
-    #expect(try cure(#"echo "tab\there""#) == #"Command("echo", "tab\there").run()"#)
-    #expect(try cure("echo ''") == #"Command("echo", "").run()"#)
+    #expect(
+        try cure(#"echo 'a $b' "c d" e\ f"#)
+            == #"#pipeline(stage: "echo", "a $b", "c d", "e f", source: "echo 'a $b' \"c d\" e\\ f").run()"#
+    )
+    #expect(
+        try cure(#"echo "tab\there""#)
+            == #"#pipeline(stage: "echo", "tab\there", source: "echo \"tab\\there\"").run()"#
+    )
+    #expect(try cure("echo ''") == #"#pipeline(stage: "echo", "", source: "echo ''").run()"#)
 }
 
 @Test func interpolationInWords() throws {
     #expect(
         try cure(#"echo "hi \(name)!""#, variables: ["name"])
-            == #"Command("echo", "hi \(shellText(name))!").run()"#
+            == #"#pipeline(stage: "echo", "hi \(shellText(name))!", source: "echo \"hi \\(name)!\"").run()"#
     )
-    #expect(try cure(#"echo \(xs)"#, variables: ["xs"]) == #"Command("echo", Spread(xs)).run()"#)
+    #expect(
+        try cure(#"echo \(xs)"#, variables: ["xs"])
+            == #"#pipeline(stage: "echo", spread: xs, source: "echo \\(xs)").run()"#
+    )
 }
 
 @Test func dollarNamesAreVariablesOrTheEnvironments() throws {
     #expect(try cure("let m = $n", variables: ["n"]) == "let m = n")
     #expect(try cure("let h = $HOME") == #"let h = env["HOME"]!"#)
-    #expect(try cure("echo $HOME") == #"Command("echo", Spread(env["HOME"]!)).run()"#)
+    #expect(
+        try cure("echo $HOME")
+            == #"#pipeline(stage: "echo", spread: env["HOME"]!, source: "echo $HOME").run()"#
+    )
 }
 
 @Test func dollarDigitsOutsideClosuresAreText() throws {
-    #expect(try cure("echo costs $5") == #"Command("echo", "costs", "$5").run()"#)
+    #expect(
+        try cure("echo costs $5")
+            == #"#pipeline(stage: "echo", "costs", "$5", source: "echo costs $5").run()"#
+    )
 }
 
 @Test func tildeOnlyAtWordStart() throws {
     #expect(
         try cure("echo ~/x a~b")
-            == "Command(\"echo\", \"\\(shellText(env[\"HOME\"]!))/x\", \"a~b\").run()"
+            == #"#pipeline(stage: "echo", "\(shellText(env["HOME"]!))/x", "a~b", source: "echo ~/x a~b").run()"#
     )
 }
 
 @Test func onlyUnquotedWildcardsGlob() throws {
-    #expect(try cure("ls *.swift") == #"Command("ls", Glob("*.swift")).run()"#)
-    #expect(try cure(#"ls "*.swift" '*'"#) == #"Command("ls", "*.swift", "*").run()"#)
+    #expect(
+        try cure("ls *.swift")
+            == #"#pipeline(stage: "ls", glob: "*.swift", source: "ls *.swift").run()"#
+    )
+    #expect(
+        try cure(#"ls "*.swift" '*'"#)
+            == #"#pipeline(stage: "ls", "*.swift", "*", source: "ls \"*.swift\" '*'").run()"#
+    )
 }
 
 @Test func emptyBracesAreAWord() throws {
     #expect(
-        try cure("find . -exec rm {} ;") == #"Command("find", ".", "-exec", "rm", "{}").run() ;"#
+        try cure("find . -exec rm {} ;")
+            == #"#pipeline(stage: "find", ".", "-exec", "rm", "{}", source: "find . -exec rm {}").run() ;"#
     )
 }
 
@@ -161,11 +190,11 @@ private func failure(_ source: String, variables: Set<String> = []) -> Reader.Fa
 @Test func redirectsInOrder() throws {
     #expect(
         try cure("sort < in e>o > out")
-            == #"Command("sort").reading(0, from: "in").sending(2, to: 1).writing(1, to: "out").run()"#
+            == #"#pipeline(stage: "sort", redirect: Redirection.reading(0, from: "in"), redirect: Redirection.sending(2, to: 1), redirect: Redirection.writing(1, to: "out"), source: "sort < in e>o > out").run()"#
     )
     #expect(
         try cure("make o+e>> log")
-            == #"Command("make").appending(1, to: "log").sending(2, to: 1).run()"#
+            == #"#pipeline(stage: "make", redirect: Redirection.appending(1, to: "log"), redirect: Redirection.sending(2, to: 1), source: "make o+e>> log").run()"#
     )
 }
 
@@ -176,18 +205,21 @@ private func failure(_ source: String, variables: Set<String> = []) -> Reader.Fa
 }
 
 @Test func environmentPrefixesAndAssignments() throws {
-    #expect(try cure("X=1 env") == #"Command("env").environment(["X": "1"]).run()"#)
+    #expect(
+        try cure("X=1 env")
+            == #"#pipeline(stage: "env", environment: ["X": "1"], source: "X=1 env").run()"#
+    )
     #expect(failure("X=1")?.message.contains("sets a variable for one command") == true)
 }
 
 @Test func logicalOperatorsJoinCommandsAndExpressions() throws {
     #expect(
         try cure("make && echo ok || echo no")
-            == #"Command("make").runQuietly().and { Command("echo", "ok").runQuietly() }.or { Command("echo", "no").runQuietly() }"#
+            == #"#pipeline(stage: "make", source: "make").runQuietly().and { #pipeline(stage: "echo", "ok", source: "echo ok").runQuietly() }.or { #pipeline(stage: "echo", "no", source: "echo no").runQuietly() }"#
     )
     #expect(
         try cure("x > 1 && echo big", variables: ["x"])
-            == #"exitStatus(of: x > 1).and { Command("echo", "big").runQuietly() }"#
+            == #"exitStatus(of: x > 1).and { #pipeline(stage: "echo", "big", source: "echo big").runQuietly() }"#
     )
     // Swift's `||` between expressions stays Swift's.
     #expect(try cure("a < 1 || a > 2", variables: ["a"]) == "a < 1 || a > 2")
@@ -196,17 +228,17 @@ private func failure(_ source: String, variables: Set<String> = []) -> Reader.Fa
 @Test func conditionsCanBeCommands() throws {
     #expect(
         try cure("if grep -q x f { echo hi }")
-            == #"if (Command("grep", "-q", "x", "f").runQuietly()).succeeded { Command("echo", "hi").run() }"#
+            == #"if (#pipeline(stage: "grep", "-q", "x", "f", source: "grep -q x f").runQuietly()).succeeded { #pipeline(stage: "echo", "hi", source: "echo hi").run() }"#
     )
     #expect(
         try cure("guard test -d / else { exit 1 }")
-            == #"guard (Command("test", "-d", "/").runQuietly()).succeeded else { exitShell(Command("exit", "1")) }"#
+            == #"guard (#pipeline(stage: "test", "-d", "/", source: "test -d /").runQuietly()).succeeded else { exitShell(Command("exit", "1")) }"#
     )
 }
 
 @Test func tryBeforeACommand() throws {
-    #expect(try cure("try make") == #"try Command("make").check()"#)
-    #expect(try cure("try! make") == #"try! Command("make").check()"#)
+    #expect(try cure("try make") == #"try #pipeline(stage: "make", source: "make").check()"#)
+    #expect(try cure("try! make") == #"try! #pipeline(stage: "make", source: "make").check()"#)
     #expect(failure("try? make")?.message.contains("try? needs a value") == true)
 }
 
@@ -215,46 +247,58 @@ private func failure(_ source: String, variables: Set<String> = []) -> Reader.Fa
 @Test func valuesCanFeedPipelines() throws {
     #expect(
         try cure("xs | sorted | prefix 2", variables: ["xs"])
-            == #"Pipeline(from: xs, Command("sorted"), Command("prefix", "2")).run()"#
+            == #"#pipeline(from: xs, stage: "sorted", stage: "prefix", "2", source: "xs | sorted | prefix 2").run()"#
     )
-    #expect(try cure("ls | grep x") == #"Pipeline(Command("ls"), Command("grep", "x")).run()"#)
+    #expect(
+        try cure("ls | grep x")
+            == #"#pipeline(stage: "ls", stage: "grep", "x", source: "ls | grep x").run()"#
+    )
 }
 
 @Test func closuresAsCommandArguments() throws {
     #expect(
         try cure("ls | where { $0.size > 1 }")
-            == #"Pipeline(Command("ls"), Command("where", { $0.size > 1 })).run()"#
+            == #"#pipeline(stage: "ls", stage: "where", { $0.size > 1 }, source: "ls | where { $0.size > 1 }").run()"#
     )
     // A closure naming no parameter takes what the stage gives it.
     #expect(
         try cure("xs | filter { true }", variables: ["xs"])
-            == #"Pipeline(from: xs, Command("filter", { _ in true })).run()"#
+            == #"#pipeline(from: xs, stage: "filter", { _ in true }, source: "xs | filter { true }").run()"#
     )
 }
 
 @Test func aBraceEndsACommandInAConditionOnly() throws {
     #expect(
         try cure("if make { echo a }")
-            == #"if (Command("make").runQuietly()).succeeded { Command("echo", "a").run() }"#
+            == #"if (#pipeline(stage: "make", source: "make").runQuietly()).succeeded { #pipeline(stage: "echo", "a", source: "echo a").run() }"#
     )
-    #expect(try cure("echo {a}") == #"Command("echo", { _ in Command("a").run() }).run()"#)
+    #expect(
+        try cure("echo {a}")
+            == #"#pipeline(stage: "echo", { _ in #pipeline(stage: "a", source: "a").run() }, source: "echo {a}").run()"#
+    )
 }
 
 @Test func aCallWrittenAfterAStage() throws {
     #expect(
         try cure(#"xs | sorted(by: "size")"#, variables: ["xs"])
-            == #"Pipeline(from: xs, Command("sorted").calling((by: "size"))).run()"#
+            == #"#pipeline(from: xs, stage: "sorted", call_by: "size", source: "xs | sorted(by: \"size\")").run()"#
     )
 }
 
 // MARK: $(…) and async
 
 @Test func substitutionStartsAnExpression() throws {
-    #expect(try cure("let a = $(echo hi)") == #"let a = capture({ Command("echo", "hi").run() })"#)
-    #expect(try cure("$(echo x).text") == #"capture({ Command("echo", "x").run() }).text"#)
+    #expect(
+        try cure("let a = $(echo hi)")
+            == #"let a = capture({ #pipeline(stage: "echo", "hi", source: "echo hi").run() })"#
+    )
+    #expect(
+        try cure("$(echo x).text")
+            == #"capture({ #pipeline(stage: "echo", "x", source: "echo x").run() }).text"#
+    )
     #expect(
         try cure("let a = try $(echo hi)")
-            == #"let a = try captureThrowing({ Command("echo", "hi").run() })"#
+            == #"let a = try captureThrowing({ #pipeline(stage: "echo", "hi", source: "echo hi").run() })"#
     )
 }
 
@@ -265,9 +309,13 @@ private func failure(_ source: String, variables: Set<String> = []) -> Reader.Fa
 }
 
 @Test func asyncStartsCommandsAndTasks() throws {
-    #expect(try cure("let j = async sleep 1") == #"let j = Command("sleep", "1").start()"#)
     #expect(
-        try cure("let j = async $(echo hi)") == #"let j = Command("echo", "hi").startCapturing()"#
+        try cure("let j = async sleep 1")
+            == #"let j = #pipeline(stage: "sleep", "1", source: "sleep 1").start()"#
+    )
+    #expect(
+        try cure("let j = async $(echo hi)")
+            == #"let j = #pipeline(stage: "echo", "hi", source: "echo hi").startCapturing()"#
     )
     #expect(
         try cure("let t = async { work() }", functions: ["work"])
@@ -287,12 +335,18 @@ private func failure(_ source: String, variables: Set<String> = []) -> Reader.Fa
 
 // The comment is dropped with the command it follows
 @Test func commentsAreSlashes() throws {
-    #expect(try cure("echo hi // note") == #"Command("echo", "hi").run()"#)
-    #expect(try cure("echo a#b") == #"Command("echo", "a#b").run()"#)
+    #expect(
+        try cure("echo hi // note")
+            == #"#pipeline(stage: "echo", "hi", source: "echo hi // note").run()"#
+    )
+    #expect(try cure("echo a#b") == #"#pipeline(stage: "echo", "a#b", source: "echo a#b").run()"#)
 }
 
 @Test func foreignMarksExternal() throws {
-    #expect(try cure("foreign greet Rak") == #"Command("greet", "Rak").external().run()"#)
+    #expect(
+        try cure("foreign greet Rak")
+            == #"#pipeline(program: "greet", "Rak", source: "foreign greet Rak").run()"#
+    )
 }
 
 @Test func swiftStaysSwift() throws {

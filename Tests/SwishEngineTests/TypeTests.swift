@@ -389,7 +389,7 @@ private func typeError(_ source: String, in shell: Shell = Shell()) -> String? {
     #expect(try output(rows + "select b a | get a") == "1\n3\n")
     // It fails as that closure does: a field that isn't there is an error, as is a word that cannot
     // name a field, or none.
-    #expect(errorText(rows + "select c")?.contains("no field 'c'") == true)
+    #expect(errorText(rows + "select c")?.contains("no element 'c'") == true)
     #expect(errorText(rows + "select 1x") != nil)
     #expect(errorText(rows + "select") != nil)
 }

@@ -94,17 +94,34 @@ struct ThrowingStream<Element> {
 /// Whether a stream reads the lines of a program.
 func readsProgram(_ stream: Any) -> Bool
 
-/// A stage's result as items: a sequence's elements, which a stream is already.
-func items<S: Sequence>(of sequence: S) -> ThrowingStream<S.Element>
+// A stage's result as the items the next stage reads, by its type: the overload Swift would call
+// is the one that says.
 
-/// A stage's result as items: a value that is not a sequence is one item.
-func item<T>(_ value: T) -> ThrowingStream<T> { ThrowingStream<T>.of([value]) }
+/// A sequence's elements, which a stream is already.
+func items<S: Sequence>(of sequence: S) -> ThrowingStream<S.Element> { elements(of: sequence) }
 
-/// A stage's result as items: nil is none.
-func item<T>(ifPresent value: T?) -> ThrowingStream<T> {
+/// A sequence's elements, as a stream.
+func elements<S: Sequence>(of sequence: S) -> ThrowingStream<S.Element>
+
+/// A value that is not a sequence is one item.
+func items<T>(of value: T) -> ThrowingStream<T> { ThrowingStream<T>.of([value]) }
+
+/// Nil is none.
+func items<T>(of value: T?) -> ThrowingStream<T> {
     if let value { return ThrowingStream<T>.of([value]) }
     return ThrowingStream<T>.of([])
 }
+
+/// Text is one item: a line.
+func items(of text: String) -> ThrowingStream<String> { ThrowingStream<String>.of([text]) }
+
+/// A dictionary is one item: a record.
+func items<Key, Value>(of record: [Key: Value]) -> ThrowingStream<[Key: Value]> {
+    ThrowingStream<[Key: Value]>.of([record])
+}
+
+/// Parsed JSON: an array's elements, anything else itself.
+func items(of json: JSON) -> ThrowingStream<JSON> { ThrowingStream<JSON>.of(json.array ?? [json]) }
 
 /// A word of a command line as the parameter it is given to takes it: `5` for an `Int`, a path for
 /// a `FilePath`, a case's name for an enum. The checker has made sure a written word converts; a
@@ -157,6 +174,12 @@ struct CommandFailure: Error {
 struct Glob {
     let pattern: String
     init(_ pattern: String) { self.pattern = pattern }
+
+    /// The paths it matches: an error if there are none.
+    func paths() throws -> [String]
+
+    /// The one path it matches: an error if there are none, or more than one.
+    func path() throws -> String
 }
 
 /// `exit 1` as a statement: runs it, and what follows never does (a `guard`'s `else` may end in
@@ -274,8 +297,8 @@ struct Pipeline {
     /// before them.
     var stages: Any? = nil
     var leading = 0
-    /// The redirects and variables written on the Swift stages.
-    var redirections: [Redirection] = []
+    /// The redirects written on each Swift stage, and the variables written on them.
+    var redirections: [[Redirection]] = []
     var variables: [String: String] = [:]
     /// The pipeline as it was written, for `jobs` and messages.
     var source: String? = nil
@@ -290,7 +313,7 @@ struct Pipeline {
         _ leading: [Command],
         stages: (ThrowingStream<String>) throws -> Any,
         _ trailing: [Command],
-        redirections: [Redirection] = [],
+        redirections: [[Redirection]] = [],
         variables: [String: String] = [:],
         source: String? = nil
     ) {

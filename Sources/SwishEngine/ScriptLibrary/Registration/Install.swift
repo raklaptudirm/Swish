@@ -111,13 +111,26 @@ extension Shell {
         add("readsProgram") { [unowned self] arguments in
             Value(preludeTypes.readsProgram(arguments["stream"] ?? .nothing))
         }
-        add("items") { [unowned self] arguments in
+        add("elements") { [unowned self] arguments in
             let sequence = arguments["sequence"] ?? .nothing
             if sequence.isInstance(of: .named(preludeTypes.stream)) { return sequence }
             guard let read = preludeTypes.reader(of: sequence) else {
                 throw RuntimeError("\(sequence.typeName) isn't a sequence")
             }
             return preludeTypes.stream(read)
+        }
+        @Sendable func pattern(_ arguments: [String: Value]) -> String {
+            arguments["self"]?.field("pattern")?.casting(to: String.self) ?? ""
+        }
+        add("Glob.paths") { [unowned self] arguments in
+            Value(try runner.expand(pattern(arguments)))
+        }
+        add("Glob.path") { [unowned self] arguments in
+            let paths = try runner.expand(pattern(arguments))
+            guard paths.count == 1 else {
+                throw RuntimeError("ambiguous word: \(paths.count) files match")
+            }
+            return Value(paths[0])
         }
         add("word") { [unowned self] arguments in
             let text = arguments["text"]?.description ?? ""
@@ -133,8 +146,12 @@ extension Shell {
             case .json: return preludeTypes.jsonWrap(try JSON.parse(text.joined(separator: "\n")))
             }
         }
+        // The items a layout is given, each as what it wraps (parsed JSON as the value it holds).
+        @Sendable func items(_ arguments: [String: Value]) -> [Value] {
+            (arguments["items"]?.casting(to: [Value].self) ?? []).map(runner.unwrapped)
+        }
         add("to") { [unowned self] arguments in
-            let items = arguments["items"]?.casting(to: [Value].self) ?? []
+            let items = items(arguments)
             switch try OutputFormat(arguments["format"] ?? .nothing) {
             case .json:
                 let interpreter = interpreter
@@ -155,13 +172,13 @@ extension Shell {
         }
         add("table") { [unowned self] arguments in
             Value(
-                laidOut(arguments["items"]?.casting(to: [Value].self) ?? [], useViews: false)
+                laidOut(items(arguments), useViews: false)
                     .map { Value($0) }
             )
         }
         add("list") { [unowned self] arguments in
             var lines: [String] = []
-            for item in arguments["items"]?.casting(to: [Value].self) ?? [] {
+            for item in items(arguments) {
                 if !lines.isEmpty { lines.append("") }
                 if let record = item.fields {
                     lines += DisplayFormatter.keyValueLines(record, registry: displayRegistry)

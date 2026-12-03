@@ -32,14 +32,30 @@ struct PipelineExpander {
 
     /// A stage as the front end wrote it.
     struct WrittenStage {
-        var name: String
+        var name: Name
         /// `^name`: a program, whatever else has the name.
-        var isProgram: Bool
+        var isExternal: Bool
         var words: [Word] = []
         /// The arguments written in parentheses, by label and placeholder.
         var call: [(label: String?, placeholder: String)]?
         var environment: [String] = []
         var redirects: [String] = []
+
+        /// What a stage is called.
+        enum Name {
+            /// Written out: what it names is found as the program is checked.
+            case written(String)
+            /// A value's text, by its placeholder: known only when it runs, so a program's.
+            case computed(String)
+        }
+
+        /// The name, if it is written out.
+        var written: String? {
+            if case .written(let name) = name { name } else { nil }
+        }
+
+        /// Whether it can only be a program.
+        var isProgram: Bool { isExternal || written == nil }
     }
 
     /// A word of a stage, by its placeholder.
@@ -91,6 +107,9 @@ struct PipelineExpander {
         case lines
         /// The one value the pipeline was fed, which may itself have the stage as a member.
         case value(String, TypeExpression)
+        /// The one value fed in, whose type comes from where it goes (an empty literal's), and why
+        /// it has none of its own: only a function that takes it whole can be the stage.
+        case untyped(String, Diagnostic)
         /// Items: a `ThrowingStream`, and what it gives.
         case items(String, TypeExpression)
     }
@@ -116,10 +135,13 @@ struct PipelineExpander {
             case "from": from = argument.placeholder
             case "source": source = argument.placeholder
             case "stage", "program":
-                guard case .text(let name) = argument.form else {
-                    throw Self.error("a stage's name must be written out")
-                }
-                stages.append(WrittenStage(name: name, isProgram: argument.label == "program"))
+                let name: WrittenStage.Name =
+                    if case .text(let text) = argument.form {
+                        .written(text)
+                    } else {
+                        .computed(argument.placeholder)
+                    }
+                stages.append(WrittenStage(name: name, isExternal: argument.label == "program"))
             case let label?:
                 guard !stages.isEmpty else { throw Self.error("'\(label):' before a stage") }
                 let last = stages.count - 1
@@ -160,14 +182,24 @@ struct PipelineExpander {
     /// The `Pipeline` the stages are, as Swift.
     mutating func expand() throws -> String {
         var flow = Flow.start
-        if let from { flow = .value(from, try expansion.type(of: from)) }
+        if let from {
+            do {
+                flow = .value(from, try expansion.type(of: from))
+            } catch {
+                flow = .untyped(from, error)
+            }
+        }
 
         var leading: [String] = []
         var trailing: [String] = []
-        var redirects: [String] = []
+        // Each Swift stage's redirects.
+        var redirects: [[String]] = []
         var environment: [String] = []
         // Whether a stage was found to be Swift, so a program after it reads its items.
         var swift = false
+        // The last Swift stage's result as it is, which is what the pipeline gives when no program
+        // reads it: the run makes its items as `items(of:)` would.
+        var result: String?
 
         for stage in stages {
             if !trailing.isEmpty || stage.isProgram {
@@ -175,13 +207,13 @@ struct PipelineExpander {
                 // one run of Swift stages.
                 if !trailing.isEmpty, !stage.isProgram, try resolved(stage, flow: .lines) != nil {
                     throw Self.error(
-                        "\(stage.name): a pipeline can only have one run of Swift stages for now"
+                        "\(stage.written ?? ""): a pipeline can only have one run of Swift stages for now"
                     )
                 }
                 if swift || !trailing.isEmpty {
-                    trailing.append(program(stage))
+                    trailing.append(try program(stage))
                 } else {
-                    leading.append(program(stage))
+                    leading.append(try program(stage))
                     if case .start = flow { flow = .lines }
                 }
                 continue
@@ -189,13 +221,14 @@ struct PipelineExpander {
 
             if let (expression, type) = try resolved(stage, flow: flow) {
                 flow = try items(expression, of: type)
+                result = expression
                 swift = true
-                redirects += stage.redirects
+                redirects.append(stage.redirects)
                 environment += stage.environment
             } else if swift || from != nil {
-                trailing.append(program(stage))
+                trailing.append(try program(stage))
             } else {
-                leading.append(program(stage))
+                leading.append(try program(stage))
                 flow = .lines
             }
         }
@@ -207,17 +240,20 @@ struct PipelineExpander {
             // Programs alone.
             return "Pipeline(\(leading.joined(separator: ", ")))"
         case .value(let value, _): body = "_ in \(value)"
+        case .untyped(_, let error): throw error
         case .items(let items, _):
+            let given = trailing.isEmpty ? result ?? items : items
             body =
-                (items.contains(Self.lines) ? "" : "_ in ") + "try "
-                + items.replacingOccurrences(of: Self.lines, with: "$0")
+                (given.contains(Self.lines) ? "" : "_ in ") + "try "
+                + given.replacingOccurrences(of: Self.lines, with: "$0")
         }
 
         var arguments =
             "[\(leading.joined(separator: ", "))], stages: { \(body) }, "
             + "[\(trailing.joined(separator: ", "))]"
-        if !redirects.isEmpty {
-            arguments += ", redirections: [\(redirects.joined(separator: ", "))]"
+        if redirects.contains(where: { !$0.isEmpty }) {
+            let lists = redirects.map { "[\($0.joined(separator: ", "))]" }
+            arguments += ", redirections: [\(lists.joined(separator: ", "))]"
         }
         if let first = environment.first {
             arguments +=
@@ -227,32 +263,41 @@ struct PipelineExpander {
         return "Pipeline(\(arguments)\(sourceArgument))"
     }
 
-    /// A stage that is a program, as a `Command`.
-    func program(_ stage: WrittenStage) -> String {
-        var command =
-            "Command(\(([Reader.string(literal: stage.name)] + stage.words.map(\.programWord)).joined(separator: ", ")))"
-        if stage.isProgram { command += ".external()" }
+    /// A stage that is a program, as a `Command`: an error if it has what a program can't take.
+    func program(_ stage: WrittenStage) throws -> String {
+        let hasClosure = stage.words.contains { if case .closure = $0 { true } else { false } }
+        if stage.call != nil || hasClosure, let name = stage.written {
+            throw Self.error(
+                "\(name) isn't a method or a function, and a program can't take a closure or (…)"
+            )
+        }
+        let name =
+            switch stage.name {
+            case .written(let name): Reader.string(literal: name)
+            case .computed(let placeholder): placeholder
+            }
+        let words = [name] + stage.words.map(\.programWord)
+        var command = "Command(\(words.joined(separator: ", ")))"
+        if stage.isExternal { command += ".external()" }
         for variables in stage.environment { command += ".environment(\(variables))" }
         for redirect in stage.redirects { command += ".redirecting(\(redirect))" }
         return command
     }
 
-    /// A stage's result, as the items the next stage reads.
+    /// A stage's result, as the items the next stage reads: as the overload of `items(of:)` its
+    /// type picks says.
     func items(_ expression: String, of type: TypeExpression) throws -> Flow {
         if case .named(let named) = type, named.reference == stream {
             return .items(expression, named.arguments.first ?? .any)
         }
-        if let wrapped = type.optionalWrapped {
-            return .items("item(ifPresent: \(expression))", wrapped)
+        // A call that gives nothing has no items, which the run finds when it reads them.
+        if type == .void { return .items(expression, .void) }
+        let items = "items(of: \(expression))"
+        let itemsType = try trialType(of: items)
+        guard case .named(let named) = itemsType, named.reference == stream else {
+            throw Self.error("items(of:) gives \(itemsType), not a stream")
         }
-        // A sequence's elements; anything else is one item.
-        let sequence = "items(of: \(expression))"
-        if let itemsType = try? trialType(of: sequence),
-            case .named(let named) = itemsType
-        {
-            return .items(sequence, named.arguments.first ?? .any)
-        }
-        return .items("item(\(expression))", type)
+        return .items(items, named.arguments.first ?? .any)
     }
 
     /// The type `source` would have in the macro's place.
@@ -281,17 +326,26 @@ struct PipelineExpander {
             }
         }
 
-        let name = stage.name
+        guard let name = stage.written else { return nil }
         if case .start = flow {
             // The first stage: a function called once, with every word.
             guard let function = functions(named: name) else { return nil }
             return attempt(call(stage, function, excludingInput: false, input: nil))
         }
 
-        // What the items are, as a stream, and what each is.
+        if case .untyped(let value, let error) = flow {
+            // A function stage given the value whole, which types it.
+            guard let function = functions(named: name),
+                let found = attempt(call(stage, function, excludingInput: true, input: value))
+            else { throw error }
+            return found
+        }
+
+        // What the items are, as a stream, and what each is, and the types a member is looked up on.
         let (items, element): (String, TypeExpression)
+        var types: [TypeExpression] = []
         switch flow {
-        case .start: preconditionFailure("handled above")
+        case .start, .untyped: preconditionFailure("handled above")
         case .lines: (items, element) = (Self.lines, .string)
         case .items(let stream, let type): (items, element) = (stream, type)
         case .value(let value, let type):
@@ -299,6 +353,7 @@ struct PipelineExpander {
                 preconditionFailure("items(_:of:) gives items")
             }
             (items, element) = (stream, each)
+            types.append(type)
             if let found = attempt(member(stage, of: type, on: value)) { return found }
         }
 
@@ -308,6 +363,7 @@ struct PipelineExpander {
             (element, { "\(items).compactMap { try $0.\($0) }" }),
         ]
         for (type, written) in receivers {
+            types.append(type)
             if let found = attempt(member(stage, of: type).map(written)) { return found }
         }
 
@@ -315,6 +371,22 @@ struct PipelineExpander {
             for source in functionCalls(stage, function, items: items, element: element) {
                 if let found = attempt(source) { return found }
             }
+        }
+
+        // A mutating method can't change what flows in, which is no variable.
+        let mutating = types.contains { type in
+            expansion.members(of: type)
+                .contains {
+                    if case .method(let method) = $0 {
+                        method.name == name && method.isMutating
+                    } else {
+                        false
+                    }
+                }
+        }
+        if mutating, failure == nil {
+            failure =
+                "\(name) is mutating, and what flows into a stage isn't a variable it can change"
         }
 
         // Something had the name and its words did not fit: that says what is wrong, unless the
@@ -330,9 +402,10 @@ struct PipelineExpander {
         of type: TypeExpression,
         on receiver: String? = nil
     ) -> String? {
+        guard let name = stage.written else { return nil }
         let members = expansion.members(of: type)
             .filter { symbol in
-                guard symbol.name == stage.name else { return false }
+                guard symbol.name == name else { return false }
                 switch symbol {
                 case .method(let method): return !method.isStatic && !method.isMutating
                 case .property(let property): return !property.isStatic
@@ -344,12 +417,12 @@ struct PipelineExpander {
         let methods = members.filter { $0.callable != nil }
         let written: String
         if stage.call == nil, stage.words.isEmpty, methods.count < members.count {
-            written = stage.name
+            written = name
         } else if methods.isEmpty {
             return nil
         } else {
             let callee = Callee(
-                name: stage.name,
+                name: name,
                 overloads: methods,
                 receiver: nil,
                 marks: shell.programKnowledge.scriptMarks
@@ -448,6 +521,33 @@ struct PipelineExpander {
             return nil
         }
 
+        // The overload the words bind to first; then the others, for a word Swift can't pass to
+        // it (a glob's paths to a variadic parameter, which an overload taking an array can take).
+        let others = callee.overloads.indices.filter { $0 != binding.overload }
+        for overload in [binding.overload] + others {
+            var one = callee
+            one.overloads = [callee.overloads[overload]]
+            var bound = binding
+            bound.overload = 0
+            guard
+                let binding = overload == binding.overload
+                    ? bound : try? bind(stage, one, excludingInput: excludingInput),
+                let called = call(stage, one, binding, excludingInput: excludingInput, input: input)
+            else { continue }
+            return called
+        }
+        return nil
+    }
+
+    /// A call of the callee's overload the words bound to, or nil if Swift can't pass a word to the
+    /// parameter it bound to.
+    func call(
+        _ stage: WrittenStage,
+        _ callee: Callee,
+        _ binding: CommandLineBinding,
+        excludingInput: Bool,
+        input: String?
+    ) -> String? {
         var arguments: [String] = []
         for parameter in callee.parameters[binding.overload] {
             let label = parameter.label.map { "\($0): " } ?? ""
@@ -461,11 +561,13 @@ struct PipelineExpander {
                     let fields = pieces.compactMap(\.text).map { "\($0): $0.\($0)" }
                     arguments.append(label + "{ (\(fields.joined(separator: ", "))) }")
                 } else if parameter.isVariadic {
+                    guard !pieces.contains(where: { isCountedWhenRun($0, in: stage) }) else {
+                        return nil
+                    }
                     let written = pieces.map { argument($0, in: stage, as: parameter.type) }
                     arguments.append(label + written.joined(separator: ", "))
                 } else if let (element, _) = CommandRunner.collection(parameter.type) {
-                    let written = pieces.map { argument($0, in: stage, as: element) }
-                    arguments.append(label + "[\(written.joined(separator: ", "))]")
+                    arguments.append(label + array(pieces, in: stage, of: element))
                 } else if let piece = pieces.first {
                     arguments.append(label + argument(piece, in: stage, as: parameter.type))
                 }
@@ -486,6 +588,49 @@ struct PipelineExpander {
         return "\(callee.name)(\(arguments.joined(separator: ", ")))"
     }
 
+    /// Whether a word is as many words as it gives when it runs: a glob, or a spread.
+    func isCountedWhenRun(_ piece: CommandLineBinding.Piece, in stage: WrittenStage) -> Bool {
+        switch stage.words[piece.word] {
+        case .glob, .spread: piece.text == nil
+        case .text, .closure, .interpolated: false
+        }
+    }
+
+    /// Words as an array of `element`: a written word one element, a glob its paths and a spread
+    /// its items, as text the element type reads.
+    func array(
+        _ pieces: [CommandLineBinding.Piece],
+        in stage: WrittenStage,
+        of element: TypeExpression
+    ) -> String {
+        let converted =
+            element == .string || element == .any
+            ? "" : Self.spelled(element).map { ".map { try word($0, as: \($0).self) }" } ?? ""
+
+        var parts: [String] = []
+        var written: [String] = []
+        func flush() {
+            if !written.isEmpty { parts.append("[\(written.joined(separator: ", "))]") }
+            written = []
+        }
+        for piece in pieces {
+            switch (isCountedWhenRun(piece, in: stage), stage.words[piece.word]) {
+            case (true, .glob(let pattern)):
+                flush()
+                parts.append("Glob(\(pattern)).paths()" + converted)
+            case (true, let word):
+                flush()
+                parts.append(
+                    "items(of: \(word.placeholder)).collected().map { shellText($0) }" + converted
+                )
+            case (false, _):
+                written.append(argument(piece, in: stage, as: element))
+            }
+        }
+        flush()
+        return parts.isEmpty ? "[]" : parts.joined(separator: " + ")
+    }
+
     /// A word as the argument of a parameter of `type`: text as the type reads it, a closure or a
     /// value as itself.
     func argument(
@@ -497,7 +642,10 @@ struct PipelineExpander {
         guard let text = piece.text else {
             switch word {
             case .closure(let placeholder), .spread(let placeholder): return placeholder
-            case .interpolated(let placeholder), .glob(let placeholder), .text(_, let placeholder):
+            case .glob(let pattern):
+                let path = "Glob(\(pattern)).path()"
+                return Self.spelled(type).map { "word(\(path), as: \($0).self)" } ?? path
+            case .interpolated(let placeholder), .text(_, let placeholder):
                 return Self.spelled(type).map { "word(\(placeholder), as: \($0).self)" }
                     ?? placeholder
             }

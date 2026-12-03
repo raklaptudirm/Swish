@@ -194,7 +194,8 @@ private func fixture() throws -> String {
     // Columns are the keys, in the order the text gave them.
     #expect(try output(rows + "to text") == "name  age  city\na       3  x\nb       5  y\n")
     #expect(try output(rows + "select city name | get city") == "x\ny\n")
-    #expect(try output(rows + "filter { $0.age > 3 } | get name") == "b\n")
+    // A field is JSON, which may be anything: read as a number, as Swift would have it.
+    #expect(try output(rows + "filter { $0.age?.int ?? 0 > 3 } | get name") == "b\n")
     // Equal objects are equal: a document's repeats are one.
     #expect(
         try output(#"echo '[{"a": 1}, {"a": 1}, {"a": 2}]' | from json | uniqued | get a"#)

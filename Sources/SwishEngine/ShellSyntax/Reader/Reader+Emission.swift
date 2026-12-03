@@ -43,7 +43,7 @@ extension Reader {
             case .text(let pieces)? = pipeline.commands[0].words.first,
             pieces == [.literal("exit")]
         {
-            return "exitShell(\(emit(pipeline)))"
+            return "exitShell(\(emit(pipeline.commands[0])))"
         }
 
         var result = status(chain.first)
@@ -54,11 +54,50 @@ extension Reader {
         return chain.isCondition ? "(\(result)).succeeded" : result
     }
 
+    /// A pipeline as `#pipeline`, which decides what each stage is from the type flowing into it:
+    /// `from:` the value fed in, then each command as its name (`stage:`, or `program:` for
+    /// `^name`) followed by its words, call arguments, variables and redirects.
     func emit(_ pipeline: Pipeline) -> String {
-        let commands = pipeline.commands.map(emit)
-        if commands.count == 1, pipeline.input == nil { return commands[0] }
-        let input = pipeline.input.map { ["from: \($0)"] } ?? []
-        return "Pipeline(\((input + commands).joined(separator: ", ")))"
+        var arguments = pipeline.input.map { ["from: \($0)"] } ?? []
+        for command in pipeline.commands {
+            arguments += stage(command)
+        }
+        arguments.append("source: \(Reader.string(literal: pipeline.source))")
+        return "#pipeline(\(arguments.joined(separator: ", ")))"
+    }
+
+    /// A command as the arguments of `#pipeline` that are its stage.
+    func stage(_ command: Command) -> [String] {
+        var arguments: [String] = []
+        for (index, word) in command.words.enumerated() {
+            switch word {
+            case .closure(let source):
+                arguments.append(source)
+            case .text(let pieces) where index == 0:
+                // A name that is not written out is known only when it runs: a program's.
+                let label = command.external ? "program" : "stage"
+                arguments.append("\(label): \(emit(word: pieces))")
+            case .text(let pieces):
+                if pieces.count == 1, case .spread(let value) = pieces[0] {
+                    arguments.append("spread: \(value)")
+                } else if let pattern = pattern(pieces) {
+                    arguments.append("glob: \(pattern)")
+                } else {
+                    arguments.append(emit(text: pieces))
+                }
+            }
+        }
+
+        for argument in command.call ?? [] {
+            arguments.append("call\(argument.label.map { "_\($0)" } ?? ""): \(argument.value)")
+        }
+        if !command.environment.isEmpty {
+            arguments.append("environment: \(environment(command))")
+        }
+        for redirect in command.redirects {
+            arguments.append("redirect: Redirection.\(emit(redirect))")
+        }
+        return arguments
     }
 
     func emit(_ command: Command) -> String {
@@ -75,34 +114,43 @@ extension Reader {
 
         if command.external { out += ".external()" }
 
-        if !command.environment.isEmpty {
-            out +=
-                ".environment(["
-                + command.environment
-                .map { "\(Reader.string(literal: $0.name)): \(emit(text: $0.value))" }
-                .joined(separator: ", ") + "])"
+        if !command.environment.isEmpty { out += ".environment(\(environment(command)))" }
+        for redirect in command.redirects { out += ".\(emit(redirect))" }
+        if let call = command.call {
+            let arguments = call.map { ($0.label.map { "\($0): " } ?? "") + $0.value }
+            out += ".calling((\(arguments.joined(separator: ", "))))"
         }
-
-        for redirect in command.redirects {
-            switch redirect.target {
-            case .file(let pieces, .read):
-                out += ".reading(\(redirect.fd), from: \(emit(word: pieces)))"
-            case .file(let pieces, .write):
-                out += ".writing(\(redirect.fd), to: \(emit(word: pieces)))"
-            case .file(let pieces, .append):
-                out += ".appending(\(redirect.fd), to: \(emit(word: pieces)))"
-            case .descriptor(let other): out += ".sending(\(redirect.fd), to: \(other))"
-            }
-        }
-
-        if let call = command.call { out += ".calling((\(call)))" }
         return out
+    }
+
+    /// `X=1 cmd`'s variables, as a dictionary.
+    func environment(_ command: Command) -> String {
+        let pairs = command.environment.map {
+            "\(Reader.string(literal: $0.name)): \(emit(text: $0.value))"
+        }
+        return "[\(pairs.joined(separator: ", "))]"
+    }
+
+    /// A redirect, as the call of `Command`'s method that adds it, or of the `Redirection` case.
+    func emit(_ redirect: Redirect) -> String {
+        switch redirect.target {
+        case .file(let pieces, .read): "reading(\(redirect.fd), from: \(emit(word: pieces)))"
+        case .file(let pieces, .write): "writing(\(redirect.fd), to: \(emit(word: pieces)))"
+        case .file(let pieces, .append): "appending(\(redirect.fd), to: \(emit(word: pieces)))"
+        case .descriptor(let other): "sending(\(redirect.fd), to: \(other))"
+        }
     }
 
     func emit(word pieces: [Piece]) -> String {
         if pieces.count == 1, case .spread(let value) = pieces[0] { return "Spread(\(value))" }
+        return pattern(pieces).map { "Glob(\($0))" } ?? emit(text: pieces)
+    }
+
+    /// A word with a wildcard in it, as the pattern's text: the rest of it escaped. Nil for a word
+    /// without one.
+    func pattern(_ pieces: [Piece]) -> String? {
         guard pieces.contains(where: { if case .glob = $0 { true } else { false } }) else {
-            return emit(text: pieces)
+            return nil
         }
         let pattern = pieces.map { piece -> Piece in
             switch piece {
@@ -112,7 +160,7 @@ extension Reader {
                 .expression("escapingWildcards(\"\\(\(value))\")")
             }
         }
-        return "Glob(\(emit(text: pattern)))"
+        return emit(text: pattern)
     }
 
     func emit(text pieces: [Piece]) -> String {

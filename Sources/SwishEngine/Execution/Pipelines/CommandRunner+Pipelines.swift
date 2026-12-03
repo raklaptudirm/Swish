@@ -68,6 +68,14 @@ extension CommandRunner {
     ///
     /// `display` shows the result of a lone function call, as for any statement.
     func runPipeline(_ stages: [Stage], source: String, display: Bool) throws -> Status {
+        // A stage that went on past an error in one of its items (`ls` of a path it can't read)
+        // makes the pipeline a failure.
+        let itemErrors = task.itemErrors
+        let status = try runStages(stages, source: source, display: display)
+        return task.itemErrors > itemErrors && status.succeeded ? .exited(1) : status
+    }
+
+    private func runStages(_ stages: [Stage], source: String, display: Bool) throws -> Status {
         if stages.count == 1 {
             switch stages[0] {
             // A function reading a file (`double < numbers`) streams it, below.
@@ -76,6 +84,18 @@ extension CommandRunner {
                 return try withEnvironment(environment) {
                     try withRedirects(redirects, recovering: { .exited($0.status) }) { _, _ in
                         try callCommand(callee, args, display: display)
+                    }
+                }
+            // Swift stages alone are run as a function called alone is: their result is shown if
+            // asked, and is the status.
+            case .segment(let stages, let redirects, let environment)
+            where !redirects.contains(where: { $0.fd == 0 }):
+                return try withEnvironment(environment) {
+                    try withRedirects(redirects, recovering: { .exited($0.status) }) { _, _ in
+                        let input = preludeTypes.stream(readsProgram: false) { nil }
+                        let result = try interpreter.call(stages, with: [input])
+                        if display { try displayItems(result) }
+                        return self.status(of: result)
                     }
                 }
             case .external(let argv, let skipBuiltins, let redirects, let environment)

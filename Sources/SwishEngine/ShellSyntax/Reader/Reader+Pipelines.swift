@@ -93,7 +93,7 @@ extension Reader {
                 skipSpaces()
                 if peek() == "{" {
                     let closure = try parseClosure(arityOf: command)
-                    arguments += (arguments.isEmpty ? "" : ", ") + closure
+                    arguments.append(Argument(label: nil, value: closure))
                 }
                 command.call = arguments
                 continue

@@ -133,7 +133,9 @@ extension CommandRunner {
     }
 
     /// Writes items as text: for a person, formatted, or for a program, as rows.
-    private func display(_ stream: ValueStream, to output: Int32, toExternal: Bool) throws {
+    private func display(_ items: ValueStream, to output: Int32, toExternal: Bool) throws {
+        // An item that wraps a value (parsed JSON) shows as the value.
+        let stream = ValueStream { try items.next().map(self.unwrapped) }
         do {
             if toExternal {
                 // Records as the rows they'd display as, so `ls | grep x` works.

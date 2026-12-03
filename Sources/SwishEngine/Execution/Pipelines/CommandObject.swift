@@ -20,7 +20,8 @@ struct PipelineParts {
     /// The Swift stages, as one function of the lines of the commands before them.
     var stages: Value? = nil
     var leading = 0
-    var redirections: [Value] = []
+    /// The redirects written on each Swift stage.
+    var redirections: [[Value]] = []
     var variables: Value? = nil
     /// How it was written, when that was kept.
     var source: String? = nil
@@ -66,8 +67,9 @@ extension CommandRunner {
                         input: present(pipeline.field("input")),
                         stages: present(pipeline.field("stages")),
                         leading: pipeline.field("leading")?.casting(to: Int.self) ?? 0,
-                        redirections: pipeline.field("redirections")?.casting(to: [Value].self)
-                            ?? [],
+                        redirections: (pipeline.field("redirections")?.casting(to: [Value].self)
+                            ?? [])
+                            .map { $0.casting(to: [Value].self) ?? [] },
                         variables: present(pipeline.field("variables")),
                         source: present(pipeline.field("source"))?.casting(to: String.self)
                     )
@@ -193,11 +195,23 @@ extension CommandRunner {
             environment = variables.map { ($0.key.description, $0.value.description) }
                 .sorted { $0.0 < $1.0 }
         }
-        let segment = Stage.segment(
-            swift,
-            redirects: try parts.redirections.map(redirect),
-            environment: environment
-        )
+        // The run as a whole can read a file at its start, write one at its end, and send
+        // standard error anywhere.
+        var redirects: [ResolvedRedirect] = []
+        for (index, written) in parts.redirections.enumerated() {
+            for redirect in try written.map(redirect) {
+                let allowed =
+                    redirect.fd == 2 || (redirect.fd == 0 && index == 0)
+                    || (redirect.fd != 0 && index == parts.redirections.count - 1)
+                guard allowed else {
+                    throw RuntimeError(
+                        "only the first and last Swift stages of a pipeline can redirect their input and output"
+                    )
+                }
+                redirects.append(redirect)
+            }
+        }
+        let segment = Stage.segment(swift, redirects: redirects, environment: environment)
         return Array(programs[..<parts.leading]) + [segment] + programs[parts.leading...]
     }
 

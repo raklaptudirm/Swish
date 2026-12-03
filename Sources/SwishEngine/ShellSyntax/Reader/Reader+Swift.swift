@@ -1,4 +1,6 @@
 import Foundation
+import SwiftParser
+import SwiftSyntax
 
 // The Swift inside the shell's forms: interpolation, closures, arguments and `$`.
 
@@ -50,8 +52,8 @@ extension Reader {
         return cured
     }
 
-    /// `(a, b: c)` at the parenthesis: what is between, cured.
-    mutating func parseArguments() throws -> String {
+    /// `(a, b: c)` at the parenthesis: each argument, cured, with its label.
+    mutating func parseArguments() throws -> [Argument] {
         guard let close = Lex.closing(chars, from: pos) else {
             throw Failure.incomplete("expected ')'")
         }
@@ -61,7 +63,14 @@ extension Reader {
         // As the arguments of a call, so that a label is a label (`while:`, `in:`), not the start
         // of a statement.
         let cured = try cureSlice("_(\(inner))", from: innerStart, prefix: 2)
-        return String(cured.dropFirst(2).dropLast())
+
+        let tree = Parser.parse(source: cured)
+        guard case .expr(let expression)? = tree.statements.first?.item,
+            let call = expression.as(FunctionCallExprSyntax.self)
+        else { throw Failure("expected arguments") }
+        return call.arguments.map {
+            Argument(label: $0.label?.text, value: $0.expression.trimmedDescription)
+        }
     }
 
     func environment(_ name: String) -> String { "env[\"\(name)\"]!" }

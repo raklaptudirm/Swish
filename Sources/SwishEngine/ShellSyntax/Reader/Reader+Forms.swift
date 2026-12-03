@@ -63,7 +63,15 @@ extension Reader {
         var external = false
         var redirects: [Redirect] = []
         var environment: [(name: String, value: [Piece])] = []
-        var call: String?
+        /// `name(a, b: c)`: the arguments written in the parentheses.
+        var call: [Argument]?
+    }
+
+    /// An argument written in a call's parentheses.
+    struct Argument {
+        var label: String?
+        /// Swift.
+        var value: String
     }
 
     /// Commands joined by `|`, with the source they were read from.
