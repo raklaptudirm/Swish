@@ -192,12 +192,6 @@ extension Shell {
 
         do {
             let declared = try interpreter.check(swift)
-            if let message = firstCommandLineError(programKnowledge.commandUses, declared: declared)
-            {
-                return .failure(
-                    Diagnostic(kind: .type, message: message)
-                )
-            }
             return .success(Reading(swift: swift, declared: declared))
         } catch {
             return .failure(error)

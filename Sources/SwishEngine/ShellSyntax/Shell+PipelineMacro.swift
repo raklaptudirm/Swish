@@ -323,9 +323,9 @@ struct PipelineExpander {
     /// takes the call. Nil for a program.
     func resolved(_ stage: WrittenStage, flow: Flow) throws -> (String, TypeExpression)? {
         var failure: String?
-        func attempt(_ source: String?) -> (String, TypeExpression)? {
-            guard let source else { return nil }
+        func attempt(_ source: @autoclosure () throws -> String?) -> (String, TypeExpression)? {
             do {
+                guard let source = try source() else { return nil }
                 return (source, try trialType(of: source))
             } catch {
                 failure = failure ?? error.message
@@ -334,6 +334,12 @@ struct PipelineExpander {
         }
 
         guard let name = stage.written else { return nil }
+        // A function shadows the program of its name, so words it does not take are a mistake.
+        func shadowed() throws -> (String, TypeExpression)? {
+            if let failure { throw Self.error(failure) }
+            return nil
+        }
+
         // `--help` on a function shows it, as `help` does.
         if let function = functions(named: name),
             runner.helpRequested(stage.words.map(\.shape), for: function)
@@ -343,13 +349,16 @@ struct PipelineExpander {
         if case .start = flow {
             // The first stage: a function called once, with every word.
             guard let function = functions(named: name) else { return nil }
-            return attempt(call(stage, function, excludingInput: false, input: nil))
+            if let found = attempt(try call(stage, function, excludingInput: false, input: nil)) {
+                return found
+            }
+            return try shadowed()
         }
 
         if case .untyped(let value, let error) = flow {
             // A function stage given the value whole, which types it.
             guard let function = functions(named: name),
-                let found = attempt(call(stage, function, excludingInput: true, input: value))
+                let found = attempt(try call(stage, function, excludingInput: true, input: value))
             else { throw error }
             return found
         }
@@ -367,7 +376,7 @@ struct PipelineExpander {
             }
             (items, element) = (stream, each)
             types.append(type)
-            if let found = attempt(member(stage, of: type, on: value)) { return found }
+            if let found = attempt(try member(stage, of: type, on: value)) { return found }
         }
 
         let receivers: [(TypeExpression, (String) -> String)] = [
@@ -377,13 +386,20 @@ struct PipelineExpander {
         ]
         for (type, written) in receivers {
             types.append(type)
-            if let found = attempt(member(stage, of: type).map(written)) { return found }
+            if let found = attempt(try member(stage, of: type).map(written)) { return found }
         }
 
         if let function = functions(named: name) {
-            for source in functionCalls(stage, function, items: items, element: element) {
-                if let found = attempt(source) { return found }
+            // What the function says is wrong, not what a member did.
+            failure = nil
+            do {
+                for source in try functionCalls(stage, function, items: items, element: element) {
+                    if let found = attempt(source) { return found }
+                }
+            } catch {
+                failure = failure ?? error.message
             }
+            return try shadowed()
         }
 
         // A mutating method can't change what flows in, which is no variable.
@@ -402,19 +418,19 @@ struct PipelineExpander {
                 "\(name) is mutating, and what flows into a stage isn't a variable it can change"
         }
 
-        // Something had the name and its words did not fit: that says what is wrong, unless the
+        // A member had the name and its words did not fit: that says what is wrong, unless the
         // name is also a program's.
         if let failure, !isProgram(name) { throw Self.error(failure) }
         return nil
     }
 
     /// The stage as a call of a member of `type`, written after the receiver's `.`: nil if the type
-    /// has no such member, or the words do not bind to it.
+    /// has no such member, and an error if the words do not bind to it.
     func member(
         _ stage: WrittenStage,
         of type: TypeExpression,
         on receiver: String? = nil
-    ) -> String? {
+    ) throws -> String? {
         guard let name = stage.written else { return nil }
         let members = expansion.members(of: type)
             .filter { symbol in
@@ -439,7 +455,7 @@ struct PipelineExpander {
                 overloads: methods,
                 marks: shell.programKnowledge.scriptMarks
             )
-            guard let called = call(stage, callee, excludingInput: false, input: nil) else {
+            guard let called = try call(stage, callee, excludingInput: false, input: nil) else {
                 return nil
             }
             written = called
@@ -460,18 +476,18 @@ struct PipelineExpander {
 
     /// The ways a function stage can be called on the items: per item or with them all, as its
     /// input parameter takes them, the items' text converted if they are lines; or once, after
-    /// them, if it takes none.
+    /// them, if it takes none. An error if the words do not bind to it.
     func functionCalls(
         _ stage: WrittenStage,
         _ callee: Callee,
         items: String,
         element: TypeExpression
-    ) -> [String] {
-        guard let binding = try? bind(stage, callee, excludingInput: true) else { return [] }
+    ) throws -> [String] {
+        let binding = try bind(stage, callee, excludingInput: true)
         let parameters = callee.parameters[binding.overload]
         guard let input = parameters.first(where: \.isInput) else {
             // The stages before it run first; a program's lines are left unread.
-            let called = call(stage, callee, excludingInput: true, input: nil)
+            let called = try call(stage, callee, excludingInput: true, input: nil)
             return called.map { ["\(items).drained { try \($0) }"] } ?? []
         }
 
@@ -487,12 +503,12 @@ struct PipelineExpander {
                 let all =
                     convert(each).map { "\(items).collected().map { \($0) }" }
                     ?? "\(items).collected()"
-                if let called = call(stage, callee, excludingInput: true, input: all) {
+                if let called = try call(stage, callee, excludingInput: true, input: all) {
                     calls.append(called)
                 }
             } else {
                 let one = convert(input.type) ?? "$0"
-                if let called = call(stage, callee, excludingInput: true, input: one) {
+                if let called = try call(stage, callee, excludingInput: true, input: one) {
                     calls.append("\(items).compactMap { try \(called) }")
                 }
             }
@@ -530,21 +546,19 @@ struct PipelineExpander {
     }
 
     /// A call of the callee with the stage's arguments (as written in parentheses, or its words
-    /// bound to its parameters), and `input` given to the parameter a pipe feeds: nil if its words
-    /// do not bind.
+    /// bound to its parameters), and `input` given to the parameter a pipe feeds: an error if its
+    /// words do not bind, and nil if Swift can't pass them as they bound.
     func call(
         _ stage: WrittenStage,
         _ callee: Callee,
         excludingInput: Bool,
         input: String?
-    ) -> String? {
+    ) throws -> String? {
         if let written = stage.call {
             let arguments = written.map { ($0.label.map { "\($0): " } ?? "") + $0.placeholder }
             return "\(callee.name)(\(arguments.joined(separator: ", ")))"
         }
-        guard let binding = try? bind(stage, callee, excludingInput: excludingInput) else {
-            return nil
-        }
+        let binding = try bind(stage, callee, excludingInput: excludingInput)
 
         // The overload the words bind to first; then the others, for a word Swift can't pass to
         // it (a glob's paths to a variadic parameter, which an overload taking an array can take).

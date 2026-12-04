@@ -72,52 +72,9 @@ extension Shell {
         let cured = try front.cure(source)
         let (result, marks) = removingMarks(from: cured)
         programKnowledge.scriptMarks.merge(marks) { $1 }
-        programKnowledge.commandUses = front.uses
         if ProcessInfo.processInfo.environment["SWISH_SHOWCURE"] != nil {
             FileHandle.standardError.write(Data((result + "\n").utf8))
         }
         return result
-    }
-}
-
-extension Shell {
-    /// The first command line in the program that its function would not take, as `f 1 --bogus`
-    /// against `func f(…)`: found before anything runs, from the function's parameters and the
-    /// words alone.
-    func firstCommandLineError(
-        _ uses: [Front.CommandUse],
-        declared declarations: Interpreter.Declarations
-    ) -> String? {
-        // The enums the program declares have no cases to read yet: a word for one is read against
-        // what was declared.
-        programKnowledge.staticMembers = declarations.members
-        defer { programKnowledge.staticMembers = [:] }
-        let declared = declarations.symbols
-        for use in uses {
-            let functions = declared.functions.filter { $0.name == use.name }
-            guard
-                let callee = functions.isEmpty
-                    ? runner.commandFunctions(named: use.name)
-                    : Callee(
-                        name: use.name,
-                        overloads: functions.map(Symbol.function),
-                        marks: programKnowledge.scriptMarks
-                    )
-            else { continue }
-            // After a `|`, a name some type has as a member may be that member, which is found when
-            // items arrive.
-            if use.piped, runner.isMemberName(use.name) || runner.isStageMethod(use.name) {
-                continue
-            }
-            let words = use.words.map { CommandWordShape.text($0) }
-            if runner.helpRequested(words, for: callee) { continue }
-            do {
-                _ = try runner.bindCommandLine(words, to: callee, excludingInput: use.piped)
-            } catch {
-                return "\(error)"
-            }
-        }
-
-        return nil
     }
 }

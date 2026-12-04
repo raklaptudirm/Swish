@@ -32,30 +32,6 @@ extension Reader {
         let source = text.slice(start..<end).trimmingCharacters(in: .whitespacesAndNewlines)
         front.record(.pipeline, source)
 
-        for (index, command) in commands.enumerated()
-        where !command.external && command.call == nil && command.redirects.isEmpty {
-            guard case .text(let first)? = command.words.first, first.count == 1,
-                case .literal(let name) = first[0]
-            else { continue }
-            var words: [String] = []
-            for word in command.words.dropFirst() {
-                guard case .text(let pieces) = word,
-                    pieces.allSatisfy({ if case .literal = $0 { true } else { false } })
-                else { words = []; break }
-                words.append(pieces.map { if case .literal(let t) = $0 { t } else { "" } }.joined())
-            }
-            if command.words.count - 1 == words.count {
-                front.record(
-                    use: Front.CommandUse(
-                        name: name,
-                        words: words,
-                        piped: index > 0 || input != nil,
-                        source: source
-                    )
-                )
-            }
-        }
-
         return Pipeline(commands: commands, source: source, input: input, throwing: nil)
     }
 

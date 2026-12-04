@@ -85,3 +85,23 @@ private func checkError(_ source: String) -> String? {
             == "sorted: a pipeline can only have one run of Swift stages for now"
     )
 }
+
+@Test func wordsAFunctionDoesNotTakeStopTheProgramBeforeItRuns() {
+    let functions = """
+        func f(_ n: Int, verbose: Bool = false) {}
+        func double(@input _ n: Int) -> Int { n * 2 }
+
+        """
+    // Checked whole, so `print` never runs, first stage or piped.
+    #expect(
+        checkError(functions + #"print(1); #pipeline(stage: "f", "1", "--bogus").run()"#)
+            == "f: unknown option --bogus"
+    )
+    #expect(
+        checkError(functions + #"#pipeline(stage: "f", "x").run()"#)?.hasPrefix("f: ") == true
+    )
+    #expect(
+        checkError(functions + #"#pipeline(from: [1], stage: "double", "2").run()"#)
+            == "double: unexpected argument '2'"
+    )
+}

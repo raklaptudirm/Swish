@@ -8,10 +8,6 @@ extension Shell {
         /// Programs on PATH, for highlighting and completion.
         var executableCache: (path: String, time: Date, names: Set<String>)?
 
-        /// The command lines the last program read has (Front/), to check against the functions
-        /// they name.
-        var commandUses: [Front.CommandUse] = []
-
         /// What the functions a script declared say of their parameters (`@input`, `@flag`), by
         /// `function.parameter`.
         var scriptMarks: [String: CommandMarks.Marks] = [:]

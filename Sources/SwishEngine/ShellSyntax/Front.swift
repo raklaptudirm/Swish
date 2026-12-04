@@ -14,16 +14,6 @@ final class Front {
 
     /// What the names the interpreter has are.
     let bound: Names
-    /// Command lines whose words are all written out, for checking against the function they name
-    /// before anything runs.
-    struct CommandUse {
-        var name: String
-        var words: [String]
-        var piped: Bool
-        var source: String
-    }
-    private(set) var uses: [CommandUse] = []
-    func record(use: CommandUse) { uses.append(use) }
     private(set) var units: [(kind: UnitKind, source: String)] = []
 
     /// How many parameters the closure given to a command takes, when the command is a function
