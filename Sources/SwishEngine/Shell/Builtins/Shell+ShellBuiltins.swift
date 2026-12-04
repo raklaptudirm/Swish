@@ -353,7 +353,11 @@ extension Shell {
         )
         defer {
             (interpreter.file, runState.scriptDirectory) = (saved.0, saved.1)
-            interpreter["args"] = saved.2
+            if let args = saved.2 {
+                interpreter.register(constant: "args", type: .list(.string), args)
+            } else {
+                interpreter.removeGlobal(named: "args")
+            }
             runState.scriptStopped = saved.3
         }
         return runFile(at: path, arguments: arguments) { _ in }

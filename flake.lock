@@ -25,11 +25,11 @@
     "swiit": {
       "flake": false,
       "locked": {
-        "lastModified": 1796405127,
-        "narHash": "sha256-1HBp59OHAKW17zAZkcUfOSHsSLIyp7AbUk5e92jTZkE=",
+        "lastModified": 1796409447,
+        "narHash": "sha256-yeRNUwhUvvCNh4KwOoRuOzUbqlkp67vKJNYB9nIusuM=",
         "owner": "raklaptudirm",
         "repo": "Swiit",
-        "rev": "e3798a1814ec807fa727d364445890427d9866e7",
+        "rev": "0fa6f64722fe7a81ed53dc5faf024b2b1a4876d4",
         "type": "github"
       },
       "original": {

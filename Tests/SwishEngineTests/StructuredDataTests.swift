@@ -165,7 +165,11 @@ private func fixture() throws -> String {
         lines.append($0); return true
     }
     let interpreter = Interpreter()
-    interpreter["size"] = FileSize(bytes: 1).value
+    interpreter.register(
+        constant: "size",
+        type: .named(TypeRef(nativeType: "FileSize")),
+        FileSize(bytes: 1).value
+    )
     formatter.add(try interpreter.evaluate(#"(name: "a-rather-long-file-name", size: size)"#))
     formatter.finish()
     // The name column shrinks from 23 to 14 so the table fits in 20.

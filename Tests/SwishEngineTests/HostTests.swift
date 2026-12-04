@@ -92,7 +92,7 @@ private func shellWithRecorder() -> (Shell, Recorder) {
     // are refused at the parser: an interpreter with no shell syntax plugged
     // in doesn't read them; see SwiftDialectTests.)
     let (shell, recorder) = shellWithRecorder()
-    shell.interpreter["env"] = nil
+    shell.interpreter.removeGlobal(named: "env")
     #expect(shell.execute("let h = env.HOME; h ?? \"none\"") != 0)
     #expect(shell.execute(#"env.X = "1""#) != 0)
     #expect(recorder.written.count == 2)

@@ -77,7 +77,11 @@ extension Shell {
             return 127
         }
 
-        interpreter["args"] = Value(arguments.map { Value($0) })
+        interpreter.register(
+            constant: "args",
+            type: .list(.string),
+            Value(arguments.map { Value($0) })
+        )
         interpreter.file = URL(fileURLWithPath: path).standardizedFileURL.path
 
         runState.scriptDirectory =
