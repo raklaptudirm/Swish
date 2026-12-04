@@ -82,7 +82,7 @@ private func status(_ source: String) -> Int32 {
     // An enum type isn't data.
     #expect(try output("FileType", in: shell) == "enum FileType\n")
     shell.execute("await a; await b")
-    #expect(status("FileType | select name") == 1)
+    #expect(status("FileType | select name") == 2)
 }
 
 @Test func cancellingAJob() throws {
