@@ -110,8 +110,7 @@ private func typeError(_ source: String) -> String? {
             == "true\ntrue\n"
     )
     #expect(
-        typeError("Set([1]).union([\"a\"])")
-            == "union: 'other' must be some Sequence<Int>, not [String]"
+        typeError("Set([1]).union([\"a\"])") == "a list element must be Int, not String"
     )
     #expect(try output("Set([2, 1]) | sorted") == "1\n2\n")
 }

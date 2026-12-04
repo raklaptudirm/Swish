@@ -150,8 +150,11 @@ private let greet =
 }
 
 @Test func closures() throws {
-    #expect(try output("let double = { $0 * 2 }; double(21)") == "42\n")
-    #expect(try output("let add = { a, b in a + b }; add(1, 2)") == "3\n")
+    #expect(try output("let double = { (n: Int) in n * 2 }; double(21)") == "42\n")
+    #expect(try output("let add = { (a: Int, b: Int) in a + b }; add(1, 2)") == "3\n")
+    // As in Swift, a closure's parameters take their types from where it goes, or are written.
+    #expect(status("let double = { $0 * 2 }") == 2)
+    #expect(status("let add = { a, b in a + b }") == 2)
     #expect(
         try output(
             "func apply(_ f: (Int) -> Int, _ x: Int) -> Int { f(x) }; apply({ $0 + 100 }, 1)"

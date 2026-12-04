@@ -59,5 +59,5 @@ import Testing
     )
     #expect(shell.runner.acceptsWords(as: .named(.keyPath)))
     #expect(!shell.runner.acceptsWords(as: .list(.int)))
-    #expect(!shell.runner.acceptsWords(as: .callable))
+    #expect(!shell.runner.acceptsWords(as: .function(parameters: [.int], returns: .int)))
 }

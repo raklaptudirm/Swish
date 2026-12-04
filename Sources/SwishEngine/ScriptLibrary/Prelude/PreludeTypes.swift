@@ -50,7 +50,7 @@ extension PreludeTypes {
         let function = Value(
             function: ImplementedSymbol.function(
                 name: "read",
-                returns: .named(.optional, [.any]),
+                returns: .named(.optional, [.named(.array, [.any])]),
                 isThrowing: true
             ) { _ in try read().map { Value([$0]) } ?? .nothing }
         )

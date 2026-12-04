@@ -32,7 +32,7 @@ extension TypeExpression {
     var acceptsFunction: Bool {
         switch self {
         case .function: true
-        case .named(let named) where named.reference == .function || named.reference == .any: true
+        case .named(let named) where named.reference == .any: true
         default: optionalWrapped?.acceptsFunction ?? false
         }
     }

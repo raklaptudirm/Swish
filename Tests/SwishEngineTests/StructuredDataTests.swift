@@ -115,7 +115,7 @@ private func fixture() throws -> String {
         try output("printf 'b\\n10\\n9\\na\\n' | sorted; printf '10\\n9\\n9\\n10\\n' | uniqued")
             == "10\n9\na\nb\n10\n9\n"
     )
-    #expect(try output("[3, 1.5, 2] | sorted") == "1.5\n2\n3\n")
+    #expect(try output("[3, 1.5, 2] | sorted") == "1.5\n2.0\n3.0\n")
     #expect(try output("seq 1000000 | prefix 2; yes | prefix 1") == "1\n2\ny\n")
 }
 
