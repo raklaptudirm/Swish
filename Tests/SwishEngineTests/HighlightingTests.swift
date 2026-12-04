@@ -39,7 +39,7 @@ import Testing
 @Test func methodsAfterAPipeAreGreen() {
     // A member of some type is a stage after `|`, but not a command on its own.
     let shell = Shell()
-    let line = "[1, 2] | contains 2; contains 2; [1] | nosuchmemberzz"
+    let line = #""ab" | hasPrefix "a"; hasPrefix "a"; [1] | nosuchmemberzz"#
     let styles = shell.highlightStyles(line)
     let at = { (word: String, from: Int) in
         styles[
@@ -51,8 +51,9 @@ import Testing
             .utf16Offset(in: line)
         ]
     }
-    #expect(at("contains", 0) == "\u{1B}[32m")
-    #expect(at("contains", 20) == "\u{1B}[31m")
+    // A string's, which not every sequence has.
+    #expect(at("hasPrefix", 0) == "\u{1B}[32m")
+    #expect(at("hasPrefix", 20) == "\u{1B}[31m")
     #expect(at("nosuchmemberzz", 0) == "\u{1B}[31m")
 }
 
