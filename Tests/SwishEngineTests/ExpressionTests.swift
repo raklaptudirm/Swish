@@ -211,3 +211,27 @@ private func checkError(_ source: String) -> String? {
         try output("extension Q { func g() -> Int { y * 3 } }\nQ(y: 2).g()", in: shell) == "6\n"
     )
 }
+
+@Test func whatATypeInheritsOrConformsToIsNamedInItsBody() throws {
+    // `x - a` is the superclass's property, not a command; `greet()` the protocol's.
+    let source = """
+        class P { var x = 1 }
+        class Q: P { func f(_ a: Int) -> Int { x - a } }
+        class R: Q { func g(_ a: Int) -> Int { x - a } }
+        protocol Named { var name: String { get } }
+        extension Named { func greet() -> String { "hi " + name } }
+        struct S: Named { var name = "s"; func both() -> String { greet() } }
+        Q().f(3)
+        R().g(5)
+        S().both()
+        """
+    #expect(try output(source) == "-2\n-4\n\"hi s\"\n")
+
+    // A superclass declared in an earlier entry.
+    let shell = Shell()
+    _ = try output("class P { var x = 1 }", in: shell)
+    #expect(
+        try output("class Q: P { func h(_ a: Int) -> Int { x - a } }\nQ().h(4)", in: shell)
+            == "-3\n"
+    )
+}

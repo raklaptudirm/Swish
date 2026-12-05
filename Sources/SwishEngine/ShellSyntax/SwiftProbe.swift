@@ -108,6 +108,8 @@ private final class DeclarationFinder: SyntaxVisitor {
     var typeMembers: (String) -> [Names.Member] = { _ in [] }
     /// The member blocks of each type: its declaration's and its extensions'.
     private var memberBlocks: [String: [Range<Int>]] = [:]
+    /// The types each type's declaration or extensions name as what it inherits or conforms to.
+    private var inherited: [String: [String]] = [:]
 
     private func range(_ node: some SyntaxProtocol) -> Range<Int> {
         node.positionAfterSkippingLeadingTrivia
@@ -343,15 +345,36 @@ private final class DeclarationFinder: SyntaxVisitor {
                 )
             }
         }
-        if let owner { memberBlocks[owner, default: []].append(range(node)) }
+        guard let owner else { return .visitChildren }
+        memberBlocks[owner, default: []].append(range(node))
+        // What a superclass or a protocol gives is named in the body as its own is: those the
+        // interpreter has here, and those this source declares (`visitPost`).
+        let block = range(node)
+        let clause = node.parent?.asProtocol(DeclGroupSyntax.self)?.inheritanceClause
+        for type in clause?.inheritedTypes ?? [] {
+            let name =
+                type.type.as(IdentifierTypeSyntax.self)?.name.text ?? type.type.trimmedDescription
+            inherited[owner, default: []].append(name)
+            for member in typeMembers(name) {
+                declare(
+                    member.name,
+                    member.role,
+                    in: block,
+                    from: block.lowerBound,
+                    staticOnly: member.staticOnly
+                )
+            }
+        }
         return .visitChildren
     }
 
-    /// What a type's body or one of its extensions declares is visible in the others too.
+    /// What a type's body or one of its extensions declares is visible in the others too, and in
+    /// those of each type that inherits from it or conforms to it.
     override func visitPost(_ node: SourceFileSyntax) {
         var shared: [Names.Declaration] = []
-        for blocks in memberBlocks.values where blocks.count > 1 {
-            for declaration in found where blocks.contains(declaration.scope) {
+        for (owner, blocks) in memberBlocks {
+            let sources = Set(ancestors(of: owner).flatMap { memberBlocks[$0] ?? [] } + blocks)
+            for declaration in found where sources.contains(declaration.scope) {
                 for block in blocks where block != declaration.scope {
                     var copy = declaration
                     copy.scope = block
@@ -361,6 +384,17 @@ private final class DeclarationFinder: SyntaxVisitor {
             }
         }
         found += shared
+    }
+
+    /// The types `owner` inherits from or conforms to, theirs, and so on.
+    private func ancestors(of owner: String) -> Set<String> {
+        var seen: Set<String> = []
+        var next = inherited[owner] ?? []
+        while let name = next.popLast() {
+            guard name != owner, seen.insert(name).inserted else { continue }
+            next += inherited[name] ?? []
+        }
+        return seen
     }
 
     private func declareType(_ name: String, _ node: some SyntaxProtocol) {
