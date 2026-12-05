@@ -242,7 +242,7 @@ private func typeError(_ source: String, in shell: Shell = Shell()) -> String? {
     )
     #expect(
         typeError("struct P: Comparable { var x: Int }")?
-            .hasPrefix("P can't be Comparable without a '<' of its own")
+            .hasPrefix("P doesn't conform to Comparable: it needs static <(_:_:)")
             == true
     )
     #expect(typeError("struct P: Frobbable {}")?.hasPrefix("syntax error") == true)
