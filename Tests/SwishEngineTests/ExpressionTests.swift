@@ -191,3 +191,23 @@ private func checkError(_ source: String) -> String? {
         """
     #expect(try output(source) == "12\n")
 }
+
+@Test func whatATypeAlreadyHasIsNamedInAnExtensionOfIt() throws {
+    // Swift's types and protocols: `count - 1` is the property, though Array has `count(where:)`.
+    let source = """
+        extension Array { func last1() -> Int { count - 1 } }
+        extension String { func shout() -> String { uppercased() + "!" } }
+        extension Sequence { func size() -> Int { reduce(0) { total, _ in total + 1 } } }
+        [1, 2, 3].last1()
+        "hi".shout()
+        [4, 5].size()
+        """
+    #expect(try output(source) == "2\n\"HI!\"\n2\n")
+
+    // A type declared in an earlier entry.
+    let shell = Shell()
+    _ = try output("struct Q { var y: Int }", in: shell)
+    #expect(
+        try output("extension Q { func g() -> Int { y * 3 } }\nQ(y: 2).g()", in: shell) == "6\n"
+    )
+}

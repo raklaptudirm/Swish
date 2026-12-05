@@ -11,6 +11,26 @@ extension Names.Role {
     }
 }
 
+extension Names.Member {
+    /// A method or property of a type as its extensions name it; nil for an initializer.
+    init?(_ symbol: Symbol) {
+        switch symbol {
+        case .method(let method):
+            self.init(name: method.name, role: .function, staticOnly: method.isStatic)
+        case .property(let property):
+            self.init(
+                name: property.name,
+                role: property.isStatic ? .staticMember : .member,
+                staticOnly: property.isStatic
+            )
+        case .enumCase(let enumCase):
+            self.init(name: enumCase.name, role: .staticMember, staticOnly: true)
+        default:
+            return nil
+        }
+    }
+}
+
 extension Shell {
     /// The shell's front end for this shell's names.
     func makeFront(recovering: Bool = false) -> Front {
@@ -19,7 +39,26 @@ extension Shell {
             uniquingKeysWith: { first, _ in first }
         )
 
-        let front = Front(bound: Names(roles: roles))
+        var names = Names(roles: roles)
+        var membersOfType: [String: [Names.Member]] = [:]
+        names.typeMembers = { [unowned self] name in
+            if let known = membersOfType[name] { return known }
+            var members: [String: Names.Member] = [:]
+            let type = TypeRef(named: name, in: interpreter)
+            let symbols = type.map { TypeExpression.named($0).members(in: interpreter) } ?? []
+            for member in symbols.compactMap(Names.Member.init) {
+                // A bare name is the property where the type has a method of the name too
+                // (`count`, and `count(where:)`).
+                if members[member.name]?.role == .function || members[member.name] == nil {
+                    members[member.name] = member
+                }
+            }
+            let found = Array(members.values)
+            membersOfType[name] = found
+            return found
+        }
+
+        let front = Front(bound: names)
         front.closureArity = { [unowned self] (name: String) -> Int? in
             for overload in runner.commandFunctions(named: name)?.overloads ?? [] {
                 for parameter in overload.callable?.signature.parameters ?? [] {

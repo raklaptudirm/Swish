@@ -14,6 +14,9 @@ struct Names {
     var staticBodies: [Range<Int>] = []
     /// How many parameters the closure a declared function takes has.
     var closureArities: [String: Int] = [:]
+    /// The members of the type the interpreter has by a name, which an extension of it names as its
+    /// own; none for a name that is no type.
+    var typeMembers: (String) -> [Member] = { _ in [] }
 
     init(roles: [String: Role]) { base = roles }
 
@@ -52,12 +55,14 @@ struct Names {
         }
         var names = Names(roles: roles)
         names.closureArities = closureArities
+        names.typeMembers = typeMembers
         return names
     }
 
     /// These names with what a tree declares, in the tree's offsets.
     func adding(declaredIn tree: SourceFileSyntax) -> Names {
         let finder = DeclarationFinder(viewMode: .sourceAccurate)
+        finder.typeMembers = typeMembers
         finder.walk(tree)
         var names = self
         names.declarations = finder.found
@@ -84,6 +89,14 @@ extension Names {
         /// A static member, readable only in the bodies of static members.
         var staticOnly = false
     }
+
+    /// A member a type has, as its extensions name it.
+    struct Member {
+        var name: String
+        var role: Role
+        /// A static member, readable only in the bodies of static members.
+        var staticOnly: Bool
+    }
 }
 
 /// Finds what a source declares, with the stretch each name is visible in.
@@ -91,6 +104,8 @@ private final class DeclarationFinder: SyntaxVisitor {
     var found: [Names.Declaration] = []
     var staticBodies: [Range<Int>] = []
     var closureArities: [String: Int] = [:]
+    /// The members of the type the interpreter has by a name (`Names.typeMembers`).
+    var typeMembers: (String) -> [Names.Member] = { _ in [] }
     /// The member blocks of each type: its declaration's and its extensions'.
     private var memberBlocks: [String: [Range<Int>]] = [:]
 
@@ -312,7 +327,21 @@ private final class DeclarationFinder: SyntaxVisitor {
         if let named = node.parent?.asProtocol(NamedDeclSyntax.self) {
             owner = named.name.text
         } else if let extended = node.parent?.as(ExtensionDeclSyntax.self)?.extendedType {
-            owner = extended.as(IdentifierTypeSyntax.self)?.name.text ?? extended.trimmedDescription
+            let name =
+                extended.as(IdentifierTypeSyntax.self)?.name.text ?? extended.trimmedDescription
+            owner = name
+            // What the type has already, declared before this text or by Swift, is named here as
+            // in its body.
+            let block = range(node)
+            for member in typeMembers(name) {
+                declare(
+                    member.name,
+                    member.role,
+                    in: block,
+                    from: block.lowerBound,
+                    staticOnly: member.staticOnly
+                )
+            }
         }
         if let owner { memberBlocks[owner, default: []].append(range(node)) }
         return .visitChildren
