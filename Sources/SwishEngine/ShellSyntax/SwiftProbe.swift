@@ -359,10 +359,7 @@ enum SwiftProbe {
         strictNames: Bool = true,
         inCondition: Bool = false
     ) -> Extent {
-        var tail = Array(text.chars[start...])
-        if inCondition { tail = Lex.truncatingAtBlock(tail) }
-        let rest = Text(Lex.blankingBlocks(tail))
-        let tree = Parser.parse(source: rest.string)
+        let (rest, tree) = firstStatement(in: text, at: start, inCondition: inCondition)
         let names = names.snapshot(atByte: text.byteOf[start]).adding(declaredIn: tree)
         guard let first = tree.statements.first, case .expr(let expr) = first.item else {
             return Extent(end: 0, failure: 0)
@@ -395,6 +392,33 @@ enum SwiftProbe {
             end: rest.character(atByte: endByte) + start,
             failure: problems.first.map { rest.character(atByte: $0) + start }
         )
+    }
+
+    /// The text from `start`, with its blocks blanked, and its tree, read far enough that the first
+    /// statement in it reads as it does in the whole text.
+    ///
+    /// Reading all the rest of the text for each statement would make a program cost the square of
+    /// its length, so the stretch read grows from a line end some way on until the parser has read
+    /// two statements after the first: the first then ends where it does in the whole text.
+    private static func firstStatement(
+        in text: Text,
+        at start: Int,
+        inCondition: Bool
+    ) -> (Text, SourceFileSyntax) {
+        var length = 512
+        while true {
+            var cut = min(start + length, text.chars.count)
+            while cut < text.chars.count && text.chars[cut - 1] != "\n" { cut += 1 }
+
+            var tail = Array(text.chars[start..<cut])
+            if inCondition { tail = Lex.truncatingAtBlock(tail) }
+            let rest = Text(Lex.blankingBlocks(tail))
+            let tree = Parser.parse(source: rest.string)
+
+            let isSettled = tree.statements.prefix(3).count == 3
+            if cut == text.chars.count || isSettled { return (rest, tree) }
+            length *= 2
+        }
     }
 
     /// Whether the text is a closure that names no parameters.

@@ -173,3 +173,10 @@ private func checkError(_ source: String) -> String? {
     // Quoted, or starting with a digit, a program still runs.
     #expect(try output(#""/bin/echo" quoted; ^echo plain"#) == "quoted\nplain\n")
 }
+
+@Test func anExpressionLongerThanTheStretchFirstReadEndsWhereSwiftEndsIt() throws {
+    // The shell reads a little past each statement to find where it ends, and more when it has
+    // not ended there.
+    let terms = Array(repeating: "    + 1", count: 300).joined(separator: "\n")
+    #expect(try output("0\n\(terms)\necho done\n") == "300\ndone\n")
+}
