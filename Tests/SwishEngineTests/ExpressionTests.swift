@@ -180,3 +180,14 @@ private func checkError(_ source: String) -> String? {
     let terms = Array(repeating: "    + 1", count: 300).joined(separator: "\n")
     #expect(try output("0\n\(terms)\necho done\n") == "300\ndone\n")
 }
+
+@Test func whatATypeDeclaresIsNamedInItsExtensionsAsInItsBody() throws {
+    // `x * 2` and `a() + x` are Swift, not a command `x` or `a`, in an extension of the type.
+    let source = """
+        struct P { var x: Int; func a() -> Int { x * 2 } }
+        extension P { func b() -> Int { a() + x } }
+        extension P { func c() -> Int { b() * x } }
+        P(x: 2).c()
+        """
+    #expect(try output(source) == "12\n")
+}

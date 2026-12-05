@@ -91,6 +91,8 @@ private final class DeclarationFinder: SyntaxVisitor {
     var found: [Names.Declaration] = []
     var staticBodies: [Range<Int>] = []
     var closureArities: [String: Int] = [:]
+    /// The member blocks of each type: its declaration's and its extensions'.
+    private var memberBlocks: [String: [Range<Int>]] = [:]
 
     private func range(_ node: some SyntaxProtocol) -> Range<Int> {
         node.positionAfterSkippingLeadingTrivia
@@ -303,6 +305,33 @@ private final class DeclarationFinder: SyntaxVisitor {
         }
 
         return .visitChildren
+    }
+
+    override func visit(_ node: MemberBlockSyntax) -> SyntaxVisitorContinueKind {
+        var owner: String?
+        if let named = node.parent?.asProtocol(NamedDeclSyntax.self) {
+            owner = named.name.text
+        } else if let extended = node.parent?.as(ExtensionDeclSyntax.self)?.extendedType {
+            owner = extended.as(IdentifierTypeSyntax.self)?.name.text ?? extended.trimmedDescription
+        }
+        if let owner { memberBlocks[owner, default: []].append(range(node)) }
+        return .visitChildren
+    }
+
+    /// What a type's body or one of its extensions declares is visible in the others too.
+    override func visitPost(_ node: SourceFileSyntax) {
+        var shared: [Names.Declaration] = []
+        for blocks in memberBlocks.values where blocks.count > 1 {
+            for declaration in found where blocks.contains(declaration.scope) {
+                for block in blocks where block != declaration.scope {
+                    var copy = declaration
+                    copy.scope = block
+                    copy.from = block.lowerBound
+                    shared.append(copy)
+                }
+            }
+        }
+        found += shared
     }
 
     private func declareType(_ name: String, _ node: some SyntaxProtocol) {
