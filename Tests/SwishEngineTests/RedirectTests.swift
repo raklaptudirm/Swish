@@ -153,10 +153,12 @@ private func scratch() throws -> String {
     #expect(try output(funcs + "do { boom } catch { echo caught }") == "caught\n")
 }
 
-@Test func onlyTheEndsOfASwishRunRedirect() {
+@Test func onlyTheEndsOfASwishRunRedirect() throws {
     let shell = Shell()
-    _ = try? shell.runner.capturing {
-        shell.execute("func f(@input _ x: Int) -> Int { x }; seq 2 | f > /dev/null | f")
+    _ = try onLargeStack {
+        try? shell.runner.capturing {
+            shell.execute("func f(@input _ x: Int) -> Int { x }; seq 2 | f > /dev/null | f")
+        }
     }
     #expect(shell.lastStatus.number == 1)
 }
